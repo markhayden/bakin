@@ -224,7 +224,7 @@ export function ConnectedAppsSection() {
                         />
                         <FieldLabel>
                           {agent.name}
-                          {agent.role && <Text as="span" size="meta" tone="muted">{agent.role}</Text>}
+                          {agent.role && <>{' '}<Text as="span" size="meta" tone="muted" weight="regular">{agent.role}</Text></>}
                         </FieldLabel>
                       </Field>
                     ))}
