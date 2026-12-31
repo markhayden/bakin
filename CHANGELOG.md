@@ -6,6 +6,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), with Ba
 
 ## [Unreleased]
 
+### Added
+- **Connected apps.** An app on your Mac can give your agents tools, with nothing to install in Bakin: choose Connect beside Bakin in the app. Settings → Integrations & Keys lists each app, whether it is answering, and a switch per agent; your main agent starts on. Cubbyhole is the first, so an agent can make a page and hand you its link. A closed app is opened in the background when an agent needs it.
+- **Links into apps work in agent replies.** A link such as `cubbyhole://…` used to render with nowhere to go.
+
 ### Changed
 - **Pi SDK 1.12.0.** Newer models, including `gpt-6.3-astra` and `claude-opus-5-6`, and fewer rejected tool calls: a single value sent where a tool expects a list now becomes a list. Some models are retired, among them `openai-codex/gpt-5.5`, `anthropic/claude-sonnet-4-5` and `openai/gpt-5`.
 - **A chat whose model is gone runs on your default model**, or on one Pi picks when the default can't run. Tasks still wait on the board, and Health still flags the setting.

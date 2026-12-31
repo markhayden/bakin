@@ -46,13 +46,34 @@ Two actions live at the bottom. **Reconnect** converges the bridge on whatever i
 
 On a runtime that delivers natively (OpenClaw), the tab shows the runtime's own channel list read-only and marks the bridge settings as idle — they are not a problem, the runtime owns delivery.
 
+## Connected apps
+
+Some apps on your Mac can give your agents tools. Cubbyhole is the first: its tools let an agent make a page, change it and hand you a link. These apps are listed in **Integrations & Keys**, under **Connected apps**.
+
+There is nothing to install in Bakin. The app connects itself: open the app, find its connections, and choose **Connect** beside Bakin. It appears here within a few seconds, with no restart. **Disconnect** in the app removes it again, along with its tools and its skill.
+
+Each app has a switch for every agent. Your main agent starts on and the rest start off. An agent that is on gets the app's tools, named `mcp__<app>__<tool>`, and the app's skill, from its next turn (on OpenClaw, from its next session). Switching it off takes both away, and stops a call it is already trying to make.
+
+The row says how the app is doing:
+
+| State | What it means |
+| --- | --- |
+| **Connected** | The app answered and listed its tools. |
+| **Not answering** | Nothing is listening at its address, usually because the app is closed. Agents keep the tools Bakin last saw, and Bakin opens the app in the background when one of them next needs it. |
+| **Refused** | The app answered and said no. Its own message is shown: for Cubbyhole, that you are signed out. |
+| **Can't be used** | Bakin connects only to an app on this Mac, over `http://127.0.0.1` or `http://localhost`. Anything else is listed with the reason and never called. |
+
+A tool Bakin can't offer (a name a model provider would reject, or inputs it can't read) is left out and counted on the row. If an agent already has a skill of the same name that Bakin didn't put there, or you have edited Bakin's copy, Bakin leaves it alone and says so.
+
+The switch decides who gets the app's tools through Bakin. It does not stop an agent that has a shell from reaching the same app some other way you have set up on this Mac.
+
 ## Plugin Settings
 
 Every plugin can declare its own settings. When it does, a tab shows up here with the same UI and persistence rules. Look for `Memory`, `Models`, `Tasks`, etc. once those plugins are active. Each plugin's page documents what's behind its tab.
 
 ## On disk
 
-Prefer a text editor? Go straight to the JSON. System settings live at `~/.bakin/settings.json`; per-plugin values at `~/.bakin/plugin-settings/<id>.json`. Same rules: live services pick up settings on their next cycle; startup-only settings apply on the next server boot.
+Prefer a text editor? Go straight to the JSON. System settings live at `~/.bakin/settings.json`; per-plugin values at `~/.bakin/plugin-settings/<id>.json`. Same rules: live services pick up settings on their next cycle; startup-only settings apply on the next server boot. A connected app is the exception: its entry in `~/.bakin/connections/mcp.json` is written by the app, holds its token, and is not for hand editing.
 
 ## Related
 

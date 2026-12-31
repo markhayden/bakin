@@ -26,6 +26,8 @@ Important files and directories include:
 | `settings.json` | System settings: runtime adapter, search adapter, dispatch, watchdog, alerts, model allow/block lists. |
 | `plugin-settings/` | Per-plugin settings. May include plugin-owned operational secrets such as schedule bridge tokens. |
 | `audit.jsonl` | Append-only audit events. |
+| `connections/` | Apps connected to Bakin, written by the apps themselves: `mcp.json` (each app's local address and its token, readable by you only) and `skills/` (the skill each app gives agents). |
+| `connections-state.json` | Which agents each connected app is on for, and the tools it last listed. No token. |
 | `logs/` | Server logs. `server.log` rotates at 10 MB with one backup. Set `BAKIN_DISABLE_FILE_LOG=1` to disable file logging. |
 | `assets/` | Asset storage, inbox, and trash. |
 | `plugins/` | Installed external plugins, their bundles, and plugin-scoped data. |
@@ -59,6 +61,7 @@ Bakin only uses external services you configure or invoke:
 - LLM providers configured in settings
 - messaging channels configured for scheduling and approval flows
 - the configured search adapter when search/indexing is enabled; default installs use the local Antfly adapter and local Termite embedders/reranker
+- apps on this Mac that connected themselves to Bakin, over loopback HTTP only; see [Connected apps](/docs/using/settings/#connected-apps)
 - GitHub release APIs for installer and self-update flows
 - GitHub repositories when installing GitHub-sourced plugins or agent/package sources
 
@@ -110,5 +113,6 @@ For a complete restore, also back up the configured runtime home, such as `~/.op
 - Treat `audit.jsonl` and `logs/` as sensitive operational records.
 - Review agent package `allowedTools` and `allowedSkills` before adopting packages. Missing or empty `allowedTools` means unrestricted MCP tool access.
 - Review third-party plugin permissions and source before install or upgrade.
+- Review which agents each connected app is switched on for. A connected app's tools follow that switch, not a package's `allowedTools` list; a package that denies every tool still blocks them.
 - Prefer release archives over ad hoc local builds for production use.
 - Run `bakin doctor` after upgrades, plugin installs, and agent package changes.
