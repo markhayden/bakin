@@ -48,7 +48,7 @@ resetPiHome()
 
 const AGENT = 'main'
 const MODEL_PROVIDER = 'anthropic'
-const MODEL_ID = 'claude-sonnet-4-5'
+const MODEL_ID = 'claude-sonnet-5-6'
 /** Resolve the expected window from the live catalog — a hardcoded number
  *  would fail confusingly on an SDK catalog bump. findPiModel is a sync
  *  snapshot read (0.85.x), so warm the handle before reading it. */
