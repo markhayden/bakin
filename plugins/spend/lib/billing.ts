@@ -63,14 +63,19 @@ async function detectedLanesForAgent(ctx: PluginContext, agentId: string): Promi
   return lanes
 }
 
+/** A hook caller's `lane`, when it is one. */
+export function laneFrom(value: unknown): BillingLane | undefined {
+  return value === 'metered' || value === 'subscription' ? value : undefined
+}
+
 /** Resolve the billing attribution for a (possibly prospective) turn. */
 export async function resolveBilling(
   ctx: PluginContext,
-  opts: { agentId?: string; model?: string | null },
+  opts: { agentId?: string; model?: string | null; /** Reported by the runtime for the provider serving this call. */ lane?: BillingLane },
 ): Promise<{ provider: string; lane: BillingLane; laneSource: BillingLaneSource }> {
   const provider = resolveProviderForModel(opts.model)
   const overrides = readOverrides()
-  const detected = opts.agentId ? await detectedLanesForAgent(ctx, opts.agentId) : {}
+  const detected: Partial<Record<string, BillingLane>> = opts.lane ? { [provider]: opts.lane } : opts.agentId ? await detectedLanesForAgent(ctx, opts.agentId) : {}
   const { lane, laneSource } = resolveLaneFor({ provider, agentId: opts.agentId, overrides, detected })
   return { provider, lane, laneSource }
 }

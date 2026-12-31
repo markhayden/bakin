@@ -1175,6 +1175,49 @@ describe('images tools', () => {
     }
   })
 
+  describe('an image the runtime makes with its own sign-in', () => {
+    const SIGNED_IN = { id: 'openai-codex', configured: true, models: ['gpt-image-2'], billingLane: 'subscription', fallbackFor: ['openai'] }
+
+    /** A $1 metered cap that is already spent, and hooks that record what the tool bills. */
+    async function generateOverCap(servedBy: string, opts: { openaiKey?: boolean } = {}) {
+      const { getHookRegistry } = await import('../../../packages/core/src/hooks/hook-registry-singleton')
+      const { recordRunCost } = await import('../../../src/core/execution-ledger')
+      const { closeDb } = await import('../../../packages/core/src/storage/db')
+      const registry = getHookRegistry()
+      const billed: Array<Record<string, unknown>> = []
+      const billing = (d: Record<string, unknown>) => ({ provider: String(d.model).split('/')[0], lane: d.lane ?? 'metered', model: d.model })
+      registry.unregisterByPlugin('test-spend-policy')
+      registry.register('spend.getBudgetPolicy', () => ({ rules: [{ scope: 'global', lane: 'metered', dailyCap: 1 }] }), { pluginId: 'test-budget' } as never)
+      registry.register('spend.resolveBilling', billing, { pluginId: 'test-budget' } as never)
+      registry.register('spend.priceImage', (d: Record<string, unknown>) => { billed.push(d); return { ...billing(d), costUsdMicros: null } }, { pluginId: 'test-budget' } as never)
+      if (!opts.openaiKey) delete process.env.OPENAI_API_KEY
+      try {
+        recordRunCost({ workClass: null, runId: 'seed:sign-in', taskId: 't', agent: 'pixel', model: 'google/g', provider: 'google', lane: 'metered', totalTokens: 1, costUsdMicros: 2_000_000, occurredAt: Date.now() })
+        const file = join(testDir, 'made.png')
+        writeFileSync(file, 'x')
+        const generate = mock(async () => ({ provider: servedBy, images: [{ filePath: file, mimeType: 'image/png', width: 8, height: 8 }] }))
+        const { ctx } = makeContext({ runtime: { images: { providers: mock(async () => [SIGNED_IN]), generate } } as never })
+        const result = await generateImage(ctx, { prompt: `p ${servedBy} ${opts.openaiKey}`, taskId: 'task-sign-in', provider: 'openai', model: 'gpt-image-2', surface: 'blog-hero' }, 'pixel')
+        return { result, billed }
+      } finally {
+        registry.unregisterByPlugin('test-budget')
+        closeDb()
+      }
+    }
+
+    it('is billed to that sign-in, and a spent dollar cap does not block it', async () => {
+      const { result, billed } = await generateOverCap('openai-codex')
+      expect(result).toMatchObject({ ok: true })
+      expect(billed).toEqual([{ model: 'openai-codex/gpt-image-2', count: 1, lane: 'subscription' }])
+    })
+
+    it('with an OpenAI key the same request is metered, so the cap blocks it', async () => {
+      const { result, billed } = await generateOverCap('openai', { openaiKey: true })
+      expect((result as { budget?: { code?: string } }).budget?.code).toBe('budget_exceeded')
+      expect(billed).toEqual([])
+    })
+  })
+
   it('refuses a billed generation when the budget cap is exhausted — no provider call, typed refusal (cost-control v2)', async () => {
     const { getHookRegistry } = await import('../../../packages/core/src/hooks/hook-registry-singleton')
     const { recordRunCost } = await import('../../../src/core/execution-ledger')

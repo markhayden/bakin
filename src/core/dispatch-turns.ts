@@ -239,9 +239,10 @@ export async function budgetGate(
   spendMemo?: BudgetSpendMemo,
   /** Model the turn is routed to (explicit override); omit = agent default.
    *  `billedMedia` marks a billed media call: its lane resolves from
-   *  provider-level overrides only — the agent's CHAT auth (subscription)
-   *  must never reclassify image dollars. */
-  prospect?: { model?: string; billedMedia?: boolean },
+   *  provider-level overrides, then `lane` (what the runtime says about the
+   *  provider serving it) — the agent's CHAT auth (subscription) must never
+   *  reclassify image dollars. */
+  prospect?: { model?: string; billedMedia?: boolean; lane?: 'metered' | 'subscription' },
 ): Promise<BudgetDecision> {
   // The limits policy is the spend plugin's. An absent or throwing hook is
   // NOT "no limits" — it is "we cannot know", and money fails closed (S13):
@@ -284,6 +285,7 @@ export async function budgetGate(
         // agent's chat-auth detection can't reclassify image dollars.
         ...(prospect?.billedMedia ? {} : { agentId }),
         ...(prospect?.model ? { model: prospect.model } : {}),
+        ...(prospect?.lane ? { lane: prospect.lane } : {}),
       },
     )
     if (billing) {

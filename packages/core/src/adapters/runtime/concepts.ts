@@ -702,6 +702,10 @@ export interface RuntimeImageProvider {
   available?: boolean
   configured?: boolean
   selected?: boolean
+  /** How images from this provider are paid for, when the runtime knows; absent = metered. */
+  billingLane?: 'metered' | 'subscription'
+  /** Direct providers whose requests this one serves when they have no key of their own. */
+  fallbackFor?: string[]
   capabilities?: RuntimeImageProviderCapabilities
   metadata?: RuntimeMetadata
 }

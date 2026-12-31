@@ -135,6 +135,8 @@ export function createImagesSurface(codexOptions: CodexImageOptions = {}): PiIma
         available: auth !== null,
         configured: auth !== null,
         selected: auth !== null,
+        billingLane: 'subscription',
+        fallbackFor: ['openai'],
         capabilities: {
           generate: { maxCount: 1 },
           edit: { enabled: true, maxCount: 1 },

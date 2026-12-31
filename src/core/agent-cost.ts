@@ -193,6 +193,8 @@ export async function meterImageTurn(opts: {
   model: string
   /** Number of images generated (billed count). */
   count: number
+  /** How the provider that served them is paid for, when the runtime reported it. */
+  lane?: 'metered' | 'subscription'
   taskId?: string | null
 }): Promise<void> {
   try {
@@ -202,7 +204,7 @@ export async function meterImageTurn(opts: {
     try {
       priced = await (await loadHooks()).invoke(
         'spend.priceImage',
-        { model: opts.model, count: opts.count },
+        { model: opts.model, count: opts.count, ...(opts.lane ? { lane: opts.lane } : {}) },
       )
     } catch (err) {
       log.error('Failed to price image turn; recording unpriced usage', err, { agent: opts.agent, model: opts.model })
