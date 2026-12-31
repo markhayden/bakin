@@ -389,7 +389,7 @@ All 10 core plugins were audited clean as of commit 8 of the HMR rollout.
 
 **Save didn't trigger a rebuild.**
 Check `/tmp/bakin-dev.log` (or wherever you're capturing stdout) for `[dev]` lines. Silent = the watcher didn't see the event. Possible causes:
-- macOS's file-event service (`fseventsd`) is busy: events arrive seconds late. Check its CPU; restarting the Mac clears it.
+- macOS's file-event service (`fseventsd`) is busy: events arrive seconds late. Check its CPU; restarting the Mac may clear it.
 - File is outside every watcher's root (e.g., `src/core/**` is intentionally not watched).
 - Plugin source is outside the plugin's `devWatch` globs. Check `bakin-plugin.json` and the defaults in `src/core/plugin-host/hot-reload-coordinator.ts`.
 - `node_modules`/`.git`/`dist` — ignored on purpose.
