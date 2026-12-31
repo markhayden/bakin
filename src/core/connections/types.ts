@@ -72,3 +72,8 @@ export class ConnectionError extends Error {
 export type FetchLike = (input: string | URL | Request, init?: RequestInit) => Promise<Response>
 
 export type ToolInputShape = z.ZodRawShape
+
+/** What went wrong, as text, for a log line or a reason shown to someone. */
+export function errorText(err: unknown): string {
+  return err instanceof Error ? err.message : String(err)
+}

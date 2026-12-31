@@ -4,6 +4,7 @@ import { join } from 'path'
 
 import { getContentDir } from '../content-dir'
 import { createLogger } from '../logger'
+import { errorText } from './types'
 
 const log = createLogger('connections')
 
@@ -33,7 +34,7 @@ export function sweepConnectionResults(now = Date.now()): void {
     try {
       if (now - statSync(path).mtimeMs > DAY_MS) rmSync(path, { force: true })
     } catch (err) {
-      log.warn('Could not sweep a saved tool image', { error: err instanceof Error ? err.message : String(err) })
+      log.warn('Could not sweep a saved tool image', { error: errorText(err) })
     }
   }
 }

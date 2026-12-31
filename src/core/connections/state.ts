@@ -4,6 +4,7 @@ import { z } from 'zod'
 
 import { getContentDir } from '../content-dir'
 import { createLogger } from '../logger'
+import { errorText } from './types'
 
 const log = createLogger('connections')
 
@@ -47,7 +48,7 @@ export function loadConnectionsState(): ConnectionsState {
   try {
     return StateSchema.parse(JSON.parse(readFileSync(path, 'utf-8')))
   } catch (err) {
-    log.warn('Connections state was unreadable; starting fresh', { error: err instanceof Error ? err.message : String(err) })
+    log.warn('Connections state was unreadable; starting fresh', { error: errorText(err) })
     return { version: 1, connections: {} }
   }
 }

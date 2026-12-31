@@ -40,7 +40,7 @@ import { recordUsage } from '@/core/usage'
 import { getAllExecTools, getExecTool, getToolContext } from './exec-tools/registry'
 import { bumpTaskRunHeartbeat } from './task-liveness'
 import { runAsAgentInvocation } from './agent-invocation'
-import { connectionOfSource, isConnectionOnFor } from './connections/service'
+import { connectionOfSource, connectionsOnFor } from './connections/service'
 import {
   describeMcpToolDenial,
   isToolAllowedByPolicy,
@@ -142,13 +142,9 @@ export function registerTools(server: McpServer, getAgent: () => string, verifie
   }
   const denialReason = (tool: { source?: string }): string =>
     connectionOfSource(tool.source) ? 'this connected app is not turned on for this agent' : describeMcpToolDenial(policy)
-  // Asked once for each connection, not once for each of its tools. A caller whose agent is not verified is listed
-  // none of them: it could not call one, and has no business reading what an app offers.
-  const on = new Map<string, boolean>()
-  const isOn = (connection: string): boolean => {
-    if (!on.has(connection)) on.set(connection, verified && isConnectionOnFor(connection, getAgent()))
-    return on.get(connection)!
-  }
+  // A caller whose agent is not verified is listed none of them: it could not call one, and has no business reading
+  // what an app offers.
+  const isOn = connectionsOnFor(verified ? getAgent() : undefined)
   for (const tool of getAllExecTools()) {
     const connection = connectionOfSource(tool.source)
     if (connection && !isOn(connection)) withheld.add(tool.name)
@@ -293,21 +289,19 @@ function installPolicyCallGuard(
     const toolName = params?.name
     const tool = toolName ? getExecTool(toolName) : undefined
     if (toolName && tool && denied(tool)) {
-      {
-        // Reached only for a tool hidden from this session's list.
-        const agent = getAgent()
-        const taskId = params?.arguments?.taskId as string | undefined
-        log.warn('Exec tool denied by MCP policy', { tool: toolName, agent, taskId })
-        return buildDeniedToolResult(
-          toolName,
-          agent,
-          denialReason(tool),
-          tool.label,
-          taskId,
-          0,
-          tool.activityClass ?? 'user',
-        )
-      }
+      // Reached only for a tool hidden from this session's list.
+      const agent = getAgent()
+      const taskId = params?.arguments?.taskId as string | undefined
+      log.warn('Exec tool denied by MCP policy', { tool: toolName, agent, taskId })
+      return buildDeniedToolResult(
+        toolName,
+        agent,
+        denialReason(tool),
+        tool.label,
+        taskId,
+        0,
+        tool.activityClass ?? 'user',
+      )
     }
     return original(request, extra)
   })

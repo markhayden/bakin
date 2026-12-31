@@ -11,6 +11,7 @@ import { createLogger } from '../logger'
 import { connectionsDir, connectionsFile } from './file'
 import { sweepConnectionResults } from './results'
 import { configureConnections, connectionSkillsPending, listConnections, refreshConnections, retryConnectionSkills, type ConnectionServiceDeps } from './service'
+import { errorText } from './types'
 
 const log = createLogger('connections')
 
@@ -93,7 +94,7 @@ function tellIfChanged(): void {
   try {
     runner.onChange?.()
   } catch (err) {
-    log.warn('A connections change listener threw', { error: err instanceof Error ? err.message : String(err) })
+    log.warn('A connections change listener threw', { error: errorText(err) })
   }
 }
 

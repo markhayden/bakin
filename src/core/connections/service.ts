@@ -22,7 +22,7 @@ import { inspectConnection } from './inspect'
 import { renderConnectionResult } from './results'
 import { syncConnectionSkills, type ConnectionSkillDeps, type ConnectionSkillNote } from './skills'
 import { loadConnectionsState, saveConnectionsState, type ConnectionsState, type StoredConnection } from './state'
-import { ConnectionError, type ConnectionEntry, type ConnectionTool, type FetchLike, type LeftOutTool, type UnusableConnection } from './types'
+import { ConnectionError, type ConnectionEntry, type ConnectionTool, type FetchLike, type LeftOutTool, type UnusableConnection, errorText } from './types'
 
 const log = createLogger('connections')
 
@@ -72,19 +72,23 @@ interface ServiceState {
   loaded: boolean
 }
 
-const service: ServiceState = {
-  deps: { mainAgentId: async () => 'main' },
-  entries: new Map(),
-  unusable: [],
-  stored: { version: 1, connections: {} },
-  refreshing: null,
-  again: false,
-  opened: new Map(),
-  skillNotes: [],
-  skillsPending: false,
-  syncing: Promise.resolve(),
-  loaded: false,
+/** Everything but who to ask, as it is before anything has been read. */
+function nothingKnown(): Omit<ServiceState, 'deps'> {
+  return {
+    entries: new Map(),
+    unusable: [],
+    stored: { version: 1, connections: {} },
+    refreshing: null,
+    again: false,
+    opened: new Map(),
+    skillNotes: [],
+    skillsPending: false,
+    syncing: Promise.resolve(),
+    loaded: false,
+  }
 }
+
+const service: ServiceState = { deps: { mainAgentId: async () => 'main' }, ...nothingKnown() }
 
 const OPEN_AT_MOST_EVERY_MS = 60_000
 const OPEN_WAIT_MS = 10_000
@@ -121,6 +125,20 @@ export function isConnectionOnFor(connection: string, agentId: string): boolean 
   const stored = service.stored.connections[connection]
   if (!stored?.agents.includes(agentId)) return false
   return resolveMcpToolPolicy(agentId).kind !== 'deny-all'
+}
+
+/**
+ * Which connections are on for one agent, each asked once: for a pass over every tool, where a connection has many.
+ * With no agent, none are.
+ */
+export function connectionsOnFor(agentId: string | undefined): (connection: string) => boolean {
+  const on = new Map<string, boolean>()
+  return (connection) => {
+    if (!agentId) return false
+    let answer = on.get(connection)
+    if (answer === undefined) on.set(connection, answer = isConnectionOnFor(connection, agentId))
+    return answer
+  }
 }
 
 /** `open -g`: start the app without bringing it to the front. Never a shell, never anything but a path. */
@@ -199,7 +217,7 @@ async function callTool(connection: string, tool: ConnectionTool, params: Record
     const text = renderConnectionResult(result.content)
     return result.isError ? { ok: false, error: text || 'The app reported an error.' } : { ok: true, text }
   } catch (err) {
-    const failure = err instanceof ConnectionError ? err : new ConnectionError('failed', err instanceof Error ? err.message : String(err))
+    const failure = err instanceof ConnectionError ? err : new ConnectionError('failed', errorText(err))
     // A failed call is a reason to look again, so Settings and the tools catch up.
     void refreshConnections().catch((refreshErr: unknown) => log.warn('Refresh after a failed call failed', { error: String(refreshErr) }))
     return { ok: false, error: `${connection}: ${failure.message}` }
@@ -223,7 +241,7 @@ function registerTools(connection: string, tools: ConnectionTool[]): void {
         handler: (params, agentId) => callTool(connection, tool, params as Record<string, unknown>, agentId),
       })
     } catch (err) {
-      log.warn('Could not offer a connected app\'s tool', { connection, tool: tool.name, error: err instanceof Error ? err.message : String(err) })
+      log.warn('Could not offer a connected app\'s tool', { connection, tool: tool.name, error: errorText(err) })
     }
   }
 }
@@ -234,7 +252,7 @@ async function roster(): Promise<Set<string> | undefined> {
     const ids = await service.deps.skills?.agentIds()
     return ids && ids.length > 0 ? new Set(ids) : undefined
   } catch (err) {
-    log.warn('Could not read the agents for connected apps', { error: err instanceof Error ? err.message : String(err) })
+    log.warn('Could not read the agents for connected apps', { error: errorText(err) })
     return undefined
   }
 }
@@ -393,14 +411,5 @@ export function setConnectionAgent(connection: string, agentId: string, on: bool
 /** For tests: forget everything held in memory. */
 export function resetConnectionsForTests(): void {
   for (const name of Object.keys(service.stored.connections)) registry.removeExecToolsBySource(connectionSource(name))
-  service.entries = new Map()
-  service.unusable = []
-  service.stored = { version: 1, connections: {} }
-  service.refreshing = null
-  service.again = false
-  service.opened = new Map()
-  service.skillNotes = []
-  service.skillsPending = false
-  service.syncing = Promise.resolve()
-  service.loaded = false
+  Object.assign(service, nothingKnown())
 }

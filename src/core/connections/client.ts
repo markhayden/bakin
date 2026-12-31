@@ -2,7 +2,7 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import { z } from 'zod'
 
-import { ConnectionError, type ConnectionEntry, type ConnectionListing, type ConnectionTool, type FetchLike, type LeftOutTool, type ToolInputShape } from './types'
+import { ConnectionError, type ConnectionEntry, type ConnectionListing, type ConnectionTool, type FetchLike, type LeftOutTool, type ToolInputShape, errorText } from './types'
 
 const LIST_TIMEOUT_MS = 5_000
 const CALL_TIMEOUT_MS = 5 * 60_000
@@ -74,7 +74,7 @@ function guardedFetch(base: FetchLike): FetchLike {
     } catch (err) {
       if (err instanceof ConnectionError) throw err
       if (notListening(err)) throw new ConnectionError('not_answering', 'Nothing is answering at its address.')
-      throw new ConnectionError('failed', err instanceof Error ? err.message : String(err))
+      throw new ConnectionError('failed', errorText(err))
     }
     const method = (init?.method ?? 'GET').toUpperCase()
     if (method !== 'POST') return res
@@ -95,7 +95,7 @@ async function withClient<T>(entry: ConnectionEntry, opts: ConnectionClientOptio
     return await run(client)
   } catch (err) {
     if (err instanceof ConnectionError) throw err
-    throw new ConnectionError('failed', err instanceof Error ? err.message : String(err))
+    throw new ConnectionError('failed', errorText(err))
   } finally {
     await client.close().catch(() => undefined)
   }

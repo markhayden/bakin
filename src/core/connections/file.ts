@@ -4,7 +4,7 @@ import { z } from 'zod'
 
 import { getContentDir } from '../content-dir'
 import { createLogger } from '../logger'
-import type { ConnectionEntry, UnusableConnection } from './types'
+import { errorText, type ConnectionEntry, type UnusableConnection } from './types'
 
 const log = createLogger('connections')
 
@@ -69,7 +69,7 @@ function tighten(path: string): void {
   try {
     if ((statSync(path).mode & 0o077) !== 0) chmodSync(path, 0o600)
   } catch (err) {
-    log.warn('Could not tighten the connections file', { error: err instanceof Error ? err.message : String(err) })
+    log.warn('Could not tighten the connections file', { error: errorText(err) })
   }
 }
 
