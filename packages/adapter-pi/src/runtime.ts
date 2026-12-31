@@ -17,7 +17,7 @@ import { listAuthCredentials } from './config'
 import { MAIN_AGENT_ID, seedMainAgentIfEmpty } from './main-agent'
 import { createMemorySurface } from './memory'
 import { createMessagingSurface, enforcePiOffline } from './messaging'
-import { capabilitiesForModel, createModelsSurface, getModelRegistry, listProviderCredentialStatus, resetModelRegistry, setModelRegistryReadOnly } from './models'
+import { capabilitiesForAgentModel, createModelsSurface, getModelRegistry, listProviderCredentialStatus, resetModelRegistry, setModelRegistryReadOnly } from './models'
 import { readRegistry } from './registry'
 import { createImagesSurface } from './images'
 import { createExtensionsSurface } from './extensions'
@@ -201,10 +201,10 @@ export class PiRuntimeAdapter implements AgentRuntimeAdapter {
     if (requested) {
       const record = agents.find((a) => a.id === requested)
       if (!record) return Promise.resolve({ imageInput: false, audioInput: false })
-      return capabilitiesForModel(record.model)
+      return capabilitiesForAgentModel(record.model)
     }
     const main = agents.find((a) => a.id === MAIN_AGENT_ID) ?? agents[0]
-    return capabilitiesForModel(main?.model)
+    return capabilitiesForAgentModel(main?.model)
   }
 
   /**

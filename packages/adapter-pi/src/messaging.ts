@@ -38,8 +38,7 @@ import { redactSensitiveText } from '@bakin/core/redact'
 
 import { buildStreamDeathError, toRuntimeError } from './errors'
 import { getAgentWorkspaceDir, getPiAgentDir } from './home'
-import { findPiModel, getModelRegistry, qualifiedModelId } from './models'
-import { readRoutingDefaultModel } from './config'
+import { chooseModel, getModelRegistry, qualifiedModelId, type ModelChoice } from './models'
 import { readRegistry, scaffoldAgentDirs, type PiAgentRecord } from './registry'
 import { recoverSeededLinks, seedRunWorkspace } from './run-workspace'
 import { recordThreadSession, sessionManagerForThread, withThreadLock } from './sessions'
@@ -217,6 +216,7 @@ export interface PiMessagingDeps {
 interface TurnHandle {
   session: AgentSession
   record: PiAgentRecord
+  choice: ModelChoice
   dispose: () => void
 }
 
@@ -228,28 +228,27 @@ function requireAgent(agentId: string): PiAgentRecord {
   return record
 }
 
-/**
- * Effective model for a turn: explicit per-turn override → the agent's
- * assignment → the routing default (P2.3) → undefined (SDK default).
- *
- * Never throws: this runs inside error-path metadata construction (the
- * `toRuntimeError` calls), where a settings-parse throw would REPLACE the
- * real turn error and defeat kind-based failure classification.
- */
-function resolveModelRef(turnModel: string | undefined, agentModel: string | undefined): string | undefined {
-  if (turnModel) return turnModel
-  if (agentModel) return agentModel
-  try {
-    return readRoutingDefaultModel() || undefined
-  } catch {
-    return undefined
-  }
+/** The model the session actually runs, as `provider/id`. */
+function ranModel(session: AgentSession): string | undefined {
+  return session.model ? qualifiedModelId(String(session.model.provider), session.model.id) : undefined
 }
 
-function imageContentsFor(args: MessageArgs, record: PiAgentRecord) {
+/** The model an error is attributed to: what ran when substituted, else the model as it was named. */
+function attributedModel({ session, choice }: Pick<TurnHandle, 'session' | 'choice'>): string | undefined {
+  return choice.substituted ? ranModel(session) : choice.ref
+}
+
+/**
+ * The shared "requested model was not used" signal (#880): core reads it so a
+ * substituted turn is never evidence that the missing model works.
+ */
+function substitution(choice: ModelChoice | undefined): { modelOverrideDenied?: { requested: string } } {
+  return choice?.substituted && choice.ref ? { modelOverrideDenied: { requested: choice.ref } } : {}
+}
+
+function imageContentsFor(args: MessageArgs, { session, record }: TurnHandle) {
   if (!args.attachments || args.attachments.length === 0) return undefined
-  const model = findPiModel(resolveModelRef(args.model, record.model))
-  if (!model || !model.input.includes('image')) {
+  if (!session.model?.input.includes('image')) {
     throw new RuntimeError(
       `adapter-pi: agent ${record.id} model does not accept image input — refusing to drop ${args.attachments.length} attachment(s)`,
       { kind: 'runtime_failed' },
@@ -380,7 +379,7 @@ async function openTurnSession(args: MessageArgs, deps: PiMessagingDeps): Promis
     ...(args.toolsMode === 'none' ? [] : [agentBashTool(executionCwd, settingsManager, record.id)]),
   ]
 
-  const model = findPiModel(resolveModelRef(args.model, record.model))
+  const choice = await chooseModel(args.model, record.model)
   const thinking = args.thinking && THINKING_LEVELS.has(args.thinking) ? args.thinking : undefined
 
   const { session } = await createAgentSession({
@@ -391,14 +390,21 @@ async function openTurnSession(args: MessageArgs, deps: PiMessagingDeps): Promis
     settingsManager,
     resourceLoader,
     customTools,
-    ...(model ? { model } : {}),
+    ...(choice.model ? { model: choice.model } : {}),
     ...(thinking ? { thinkingLevel: thinking as never } : {}),
     ...(args.toolsMode === 'none' ? { noTools: 'all' as const } : {}),
   })
 
+  if (choice.substituted) {
+    deps.getLogger?.()?.warn('adapter-pi: model is not in the catalog; running another', {
+      agentId: record.id, requested: choice.ref, running: ranModel(session),
+    })
+  }
+
   return {
     session,
     record,
+    choice,
     dispose: () => {
       try {
         session.dispose()
@@ -422,7 +428,7 @@ function usageDelta(before: ReturnType<AgentSession['getSessionStats']>, after: 
     total: Math.max(0, total),
     cacheRead: Math.max(0, cacheRead),
     cacheWrite: Math.max(0, cacheWrite),
-    model: session.model ? qualifiedModelId(String(session.model.provider), session.model.id) : undefined,
+    model: ranModel(session),
   }
 }
 
@@ -656,19 +662,20 @@ export function createMessagingSurface(deps: PiMessagingDeps): AgentRuntimeAdapt
         operation: 'send',
       })
       try {
-        const result: MessageResult = await runTurn(args, async ({ session, record }, observer) => {
+        const result: MessageResult = await runTurn(args, async (handle, observer) => {
+          const { session, record, choice } = handle
           const before = session.getSessionStats()
           const observeToolActivity = createToolActivityObserver(args, deps, lifecycle.turnId)
           const unsubscribeTap = args.onActivity || observeToolActivity
             ? subscribeActivityTap(session, args.onActivity, observeToolActivity, deps)
             : null
           try {
-            await session.prompt(args.content, { images: imageContentsFor(args, record) })
+            await session.prompt(args.content, { images: imageContentsFor(args, handle) })
           } catch (err) {
             throw toRuntimeError(err, {
               aborted: args.signal?.aborted,
               sessionId: session.sessionId,
-              model: resolveModelRef(args.model, record.model),
+              model: attributedModel(handle),
             })
           } finally {
             unsubscribeTap?.()
@@ -677,13 +684,13 @@ export function createMessagingSurface(deps: PiMessagingDeps): AgentRuntimeAdapt
             throw new RuntimeError('Pi turn aborted', { kind: 'aborted' })
           }
           persistThreadMapping(record.id, args.threadId, session)
-          throwOnTerminalFailure(observer, session, args, record)
+          throwOnTerminalFailure(observer, handle, args)
           const after = session.getSessionStats()
           return {
             id: randomUUID(),
             content: session.getLastAssistantText() ?? observer.text,
             usage: usageDelta(before, after, session),
-            metadata: { sessionId: session.sessionId },
+            metadata: { sessionId: session.sessionId, ...substitution(choice) },
           }
         })
         if (deps.getTurnActivity?.()) {
@@ -725,7 +732,18 @@ export function createMessagingSurface(deps: PiMessagingDeps): AgentRuntimeAdapt
         operation: 'stream',
       })
       let streamUsage: MessageUsage | undefined
-      const turn = runTurn(args, async ({ session, record }, observer) => {
+      let streamChoice: ModelChoice | undefined
+      const pushDone = () => {
+        const data = substitution(streamChoice)
+        push({
+          type: 'done',
+          ...(streamUsage ? { usage: streamUsage } : {}),
+          ...(data.modelOverrideDenied ? { data } : {}),
+        })
+      }
+      const turn = runTurn(args, async (handle, observer) => {
+        const { session, record } = handle
+        streamChoice = handle.choice
         const chunkState = { announcedThinking: false }
         const before = session.getSessionStats()
         const observeToolActivity = createToolActivityObserver(args, deps, lifecycle.turnId)
@@ -736,17 +754,16 @@ export function createMessagingSurface(deps: PiMessagingDeps): AgentRuntimeAdapt
           }
         })
         try {
-          await session.prompt(args.content, { images: imageContentsFor(args, record) })
+          await session.prompt(args.content, { images: imageContentsFor(args, handle) })
           if (args.signal?.aborted || observer.endedAborted) {
             throw new RuntimeError('Pi turn aborted', { kind: 'aborted' })
           }
           persistThreadMapping(record.id, args.threadId, session)
-          throwOnTerminalFailure(observer, session, args, record)
+          throwOnTerminalFailure(observer, handle, args)
           // Usage parity with send() (conformance-pinned): the terminal done
           // carries the turn's token accounting so streamed turns are meterable.
-          const usage = usageDelta(before, session.getSessionStats(), session)
-          streamUsage = usage
-          push({ type: 'done', ...(usage ? { usage } : {}) })
+          streamUsage = usageDelta(before, session.getSessionStats(), session)
+          pushDone()
         } catch (err) {
           // Whatever accounting accrued before the failure/abort — the clean
           // abort done below attaches it so partial turns still meter.
@@ -756,7 +773,7 @@ export function createMessagingSurface(deps: PiMessagingDeps): AgentRuntimeAdapt
           throw toRuntimeError(err, {
             aborted: args.signal?.aborted,
             sessionId: session.sessionId,
-            model: resolveModelRef(args.model, record.model),
+            model: attributedModel(handle),
           })
         } finally {
           unsubscribe()
@@ -775,7 +792,7 @@ export function createMessagingSurface(deps: PiMessagingDeps): AgentRuntimeAdapt
           // Contract: a deliberate abort ends the stream with a clean done —
           // matching the send path's kind:'aborted' settle. Never an error chunk.
           // Partial usage still rides it: aborted turns billed those tokens.
-          push({ type: 'done', ...(streamUsage ? { usage: streamUsage } : {}) })
+          pushDone()
         } else {
           // Contract: the terminal error chunk carries the typed kind so
           // consumers classify without parsing message text. Streams never
@@ -817,11 +834,11 @@ export function createMessagingSurface(deps: PiMessagingDeps): AgentRuntimeAdapt
  */
 function throwOnTerminalFailure(
   observer: TurnObserver,
-  session: AgentSession,
+  handle: TurnHandle,
   args: MessageArgs,
-  record: PiAgentRecord,
 ): void {
   if (!observer.terminalError) return
+  const { session } = handle
   if (observer.text && !observer.sawDone) {
     throw buildStreamDeathError({
       sessionId: session.sessionId,
@@ -834,7 +851,7 @@ function throwOnTerminalFailure(
   }
   throw toRuntimeError(new Error(observer.terminalError), {
     sessionId: session.sessionId,
-    model: resolveModelRef(args.model, record.model),
+    model: attributedModel(handle),
   })
 }
 

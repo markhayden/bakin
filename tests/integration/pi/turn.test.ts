@@ -100,15 +100,17 @@ function seedProvider(scripts: FakeTurnScript[]): FakeProvider {
         name: 'FakeAI',
         baseUrl: provider.url,
         api: 'openai-completions',
-        models: [{
-          id: 'fake-model',
-          name: 'Fake Model',
+        // 'gpt-test' is the per-turn model the rejection tests name: it must be
+        // listed, or the turn runs (and the error names) another model.
+        models: [['fake-model', 'Fake Model'], ['gpt-test', 'GPT Test']].map(([id, name]) => ({
+          id,
+          name,
           input: ['text'],
           reasoning: false,
           contextWindow: 100000,
           maxTokens: 8000,
           cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 },
-        }],
+        })),
       },
     },
   }))
@@ -451,11 +453,11 @@ describe('messaging.send', () => {
       { status: 400, errorBody: { error: { message: "The 'gpt-test' model is not supported when using Codex with a ChatGPT account" } } },
     ])
     try {
-      await adapter.messaging.send({ agentId: 'main', content: 'hi', model: 'openai-codex/gpt-test' })
+      await adapter.messaging.send({ agentId: 'main', content: 'hi', model: 'fakeai/gpt-test' })
       throw new Error('expected send to reject')
     } catch (err) {
       expect((err as RuntimeError).kind).toBe('model_not_supported')
-      expect((err as RuntimeError).providerInfo?.model).toBe('openai-codex/gpt-test')
+      expect((err as RuntimeError).providerInfo?.model).toBe('fakeai/gpt-test')
     }
   }, 30_000)
 
@@ -629,7 +631,7 @@ describe('messaging.stream', () => {
       { status: 400, errorBody: { error: { message: "The 'gpt-test' model is not supported when using Codex with a ChatGPT account" } } },
     ])
     const chunks: ChatChunk[] = []
-    for await (const chunk of adapter.messaging.stream({ agentId: 'main', content: 'go', model: 'openai-codex/gpt-test' })) {
+    for await (const chunk of adapter.messaging.stream({ agentId: 'main', content: 'go', model: 'fakeai/gpt-test' })) {
       chunks.push(chunk)
     }
     const last = chunks.at(-1)
@@ -638,7 +640,7 @@ describe('messaging.stream', () => {
     expect(data?.kind).toBe('model_not_supported')
     // Streams surface failures as chunks, not throws — providerInfo never
     // crosses the boundary, so the chunk itself must name the model.
-    expect(data?.model).toBe('openai-codex/gpt-test')
+    expect(data?.model).toBe('fakeai/gpt-test')
   }, 30_000)
 
   test('deliberate abort ends the stream with a clean done, never an error chunk', async () => {
