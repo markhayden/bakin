@@ -1495,6 +1495,11 @@ sidecars directly.
 5. `src/core/mcp-tool-policy.ts` scopes each agent session. Disallowed tools
    are hidden from `tools/list`; direct `tools/call` attempts are denied and
    audited before the plugin handler can run.
+6. A connected app's tools (`src/core/connections/`) are registered the same
+   way under `source: 'connection:<name>'` with `requiresVerifiedAgent`, and
+   leave with `removeExecToolsBySource()`. They get no plugin context, and
+   the per-agent switch decides who sees them, not the package allowlist
+   (`deny-all` still wins).
 
 Plugin authors should use stable `bakin_exec_<pluginId>_<action>` names because
 agent-package `allowedTools` policies reference exact MCP tool names or
