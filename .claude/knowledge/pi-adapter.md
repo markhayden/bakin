@@ -20,7 +20,8 @@ Pi is a minimal single-session coding harness — it has no agent roster, channe
 | `system-prompt.ts` | Canonical workspace files (SOUL/IDENTITY/TOOLS/…) → `appendSystemPrompt` sections; AGENTS.md rides Pi's native cwd discovery |
 | `errors.ts` | THE classification point → `RuntimeError` kinds + stream-death diagnoses with salvage. #852: narrow model-rejection shapes (the Codex retirement message, `code: model_not_found`, the OpenAI no-access shape) → `model_not_supported` with qualified `providerInfo.model` + derived provider; ambiguous 400s stay `runtime_failed` — a request bug must never mark a live model dead. Stream terminal error chunks carry `data: { kind, model }` (streams never throw, so providerInfo can't cross otherwise) |
 | `memory.ts` | Tiers: `pi-session-jsonl` (`sourceKind: 'session_jsonl'`) + `pi-durable` (workspace files) |
-| `models.ts` | Pi `ModelRegistry` → `provider/id` catalog; `capabilities()` from model input modalities |
+| `extension-lifecycle.ts` | Sends approved extensions `session_start` / `session_shutdown` around each turn, time-limited |
+| `models.ts` | Pi `ModelRegistry` → `provider/id` catalog; `chooseModel()`, which model a turn runs; `capabilities()` from model input modalities |
 | `config.ts` | `<pi-home>/agent/settings.json` + onboarding raw-key synthesis (authProfiles presence-only, `channels` → `{}`) |
 | `skills.ts` | Pi-native skill dirs: global `agent/skills/` + per-agent `<workspace>/.pi/skills/` |
 | `images.ts` | route: codex-native primary; explicit keyed routes (openai/google) ride the shared shim with full generate/edit/multi-ref support (WS3) |
@@ -69,7 +70,7 @@ proof the missing model works. **Listed but signed out is not missing**: it fail
 
 
 - **`session.prompt()` RESOLVES on terminal provider failure.** Failure evidence is the final `agent_end` event: last assistant message `stopReason: 'error'` + `errorMessage`, `willRetry: false` after auto-retries exhaust. `TurnObserver` in messaging.ts reads this; without it every failed turn would look successful.
-- **Pi extensions load in Bakin turns per policy** (`settings.runtime.settings.piExtensions: { mode: 'none'|'allowlist'|'all', allow?: [] }`, default `'all'` — honors whatever `pi install` set up, #626). Allowlist matches extension path substrings and filters AFTER discovery (non-matching extension modules still evaluate at load; use `'none'` for a hard lockout). Extensions are arbitrary code in the server process — treat installs as trusted. Themes/prompt-templates stay TUI-only.
+- **Pi extensions load in Bakin turns per policy** (`settings.runtime.settings.piExtensions: { mode: 'none'|'allowlist'|'all', allow?: [] }`, default `'allowlist'`, empty). Unapproved modules are never imported; see Extension trust lane below. Extensions are arbitrary code in the server process. Themes/prompt-templates stay TUI-only.
 - No `systemPrompt` option on `createAgentSession` — system prompt goes through `DefaultResourceLoader` (`appendSystemPrompt`); **`await loader.reload()` before use**.
 - No AbortSignal on `prompt()` — cancellation is `session.abort()`; the adapter wires `MessageArgs.signal` to it and maps to kind `'aborted'`.
 - Tool failures are THROWN from `execute()` (no `isError` field on `AgentToolResult`; `details` is required — pass `undefined`).
@@ -90,7 +91,7 @@ proof the missing model works. **Listed but signed out is not missing**: it fail
 |---|---|
 | channels | Member ALWAYS PRESENT when a bridge handle is threaded (#908 D5 — the server always threads one): served by DELEGATION to the Discord delivery bridge (see `.claude/knowledge/delivery-bridge.md`). `delivery: 'shimmed'` iff the bridge is configured, `'unavailable'` otherwise; delivering members throw typed `DeliveryError`s (`not_configured` / `not_connected`) while the bridge is down, subscribe members stay always-safe, `credentialStatus().channels` lists enumerated channels while connected. Consumers read the ONE readiness snapshot (`getChannelReadiness()`) instead of probing `list()`. Pending workflow gates are NEVER silent either way: the workflows nav badge + toast/OS notification (`nav-badge-providers` slot) deliver approval attention in-app on every runtime |
 | cron | omitted entirely (optional contract member — consumers feature-detect). Agents self-schedule via `bakin_exec_schedule_*` (Bakin-owned scheduler); a switch OFF a cron-bearing runtime can adopt its native jobs into Bakin schedules (`--adopt-cron`, opt-in) |
-| images | **FULLY SUPPORTED, ZERO KEYS** (`images.ts` + `codex-images.ts`): the existing openai-codex OAuth drives the ChatGPT backend's hosted `image_generation` tool (gpt-image-2) — generation AND edits with input images (probed live 2026-07-07; full create/edit/multi-ref battery re-verified 2026-07-14, pi-ecosystem WS3). `providers()` reports `openai-codex` configured → plugin routes `servedBy: 'runtime'`. Explicit `provider: openai/google` routes ride the shared direct-provider shim with a Bakin key — since WS3 the shim takes input images too (OpenAI `/v1/images/edits` multipart, Gemini inline_data parts), so the keyed lane has FULL parity: generate, edit, multi-reference. `providers()` advertises the keyed rows (model ids mirror the plugin catalog) so the routing engine routes to them; the plugin's reference gate accepts `servedBy: 'shim'`. Caveats: the hosted tool takes no size params (`sizingHonored: false` — plugin probes real dims, exports own geometry); the endpoint is reverse-engineered (`chatgpt.com/backend-api/codex/responses`), so failures classify typed and the shim remains the keyed escape hatch |
+| images | **FULLY SUPPORTED, ZERO KEYS** (`images.ts` + `codex-images.ts`): the existing openai-codex OAuth drives the ChatGPT backend's hosted `image_generation` tool (gpt-image-2) — generation AND edits with input images (probed live 2026-07-07; full create/edit/multi-ref battery re-verified 2026-07-14, pi-ecosystem WS3). `providers()` reports `openai-codex` configured → plugin routes `servedBy: 'runtime'`. Explicit `provider: openai/google` routes ride the shared direct-provider shim with a Bakin key — since WS3 the shim takes input images too (OpenAI `/v1/images/edits` multipart, Gemini inline_data parts), so the keyed lane has FULL parity: generate, edit, multi-reference. `providers()` advertises only the `openai-codex` row (the plugin detects Bakin's own keys itself), declared `billingLane: 'subscription'` and `fallbackFor: ['openai']`, because a keyless `openai` request is drawn by the ChatGPT sign-in and must not be recorded as dollars; the plugin's reference gate accepts `servedBy: 'shim'`. Caveats: the hosted tool takes no size params (`sizingHonored: false` — plugin probes real dims, exports own geometry); the endpoint is reverse-engineered (`chatgpt.com/backend-api/codex/responses`), so failures classify typed and the shim remains the keyed escape hatch |
 | media / createThread / editMessage | media absent — callers skip. createThread/editMessage ride the permanent bridge-served channels surface and throw typed `DeliveryError`s while the bridge is not connected |
 | per-agent subagent models | `routingSupport().perAgentSubagentModel` stays FALSE (Pi has no native subagents) — but a switch onto Pi PRESERVES carried values in agent metadata (`carriedSubagentModel`, reconciler-owned) and restores them on the switch back; report line "preserved (not active on pi)" |
 | web search / browser / per-turn capabilities | capability packs (skill-packs) via agent-packages — see `.claude/knowledge/capability-packs.md`; Bakin ships no tool wrappers |
@@ -151,10 +152,13 @@ Flip: `~/.bakin/settings.json` → `"runtime": { "adapter": "pi" }` → restart 
   EDITED extension content keeps running the old bytes for the rest of the
   process for the same agent (cache keyed by path+cwd, not content;
   clearExtensionCache isn't exported); a restart or another agent's turn
-  flushes it. Never runs UNAPPROVED code — revoked paths aren't passed to the
-  loader at all. (c) *mode 'all' is user-scope* — loads every user-scope
-  discovered extension (not per-agent workspace/project scope), keeping
-  list()==turn; 'all' is an explicit trust-everything escape hatch.
+  flushes it. Revoked paths aren't passed to the loader at all,
+  but see (d). (c) *mode 'all' is user-scope* — loads every
+  user-scope discovered extension (not per-agent workspace/project scope),
+  keeping list()==turn; 'all' is an explicit trust-everything escape hatch.
+  (d) *A revoked extension's model provider outlives it* — one it registered
+  (`pi.registerProvider`, `registerVirtualModel`) stays in the shared
+  `ModelRuntime`, callable, until Bakin restarts.
 - **No turn ever installs or probes Pi packages.** The SDK's loader resolves
   `packages[]` on every reload — installing missing ones (postinstall =
   arbitrary code) and running the settings-configured `npmCommand` to locate
