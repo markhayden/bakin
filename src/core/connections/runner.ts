@@ -1,0 +1,120 @@
+/**
+ * Keeps the connection service current while the server runs: it notices a
+ * change to the connections folder within a few seconds, looks again once a
+ * minute while anything is connected, and tells open pages when what they
+ * show has changed. Server boot starts it; `createAppServices` never does.
+ */
+import { readdirSync, statSync } from 'fs'
+import { join } from 'path'
+
+import { createLogger } from '../logger'
+import { connectionsDir, connectionsFile } from './file'
+import { sweepConnectionResults } from './results'
+import { configureConnections, listConnections, refreshConnections, type ConnectionServiceDeps } from './service'
+
+const log = createLogger('connections')
+
+const WATCH_INTERVAL_MS = 1_000
+const RECHECK_INTERVAL_MS = 60_000
+
+export interface ConnectionRunnerOptions extends ConnectionServiceDeps {
+  /** Told after a refresh that changed what Settings shows. */
+  onChange?: () => void
+  watchIntervalMs?: number
+  recheckIntervalMs?: number
+}
+
+interface Runner {
+  timers: Array<ReturnType<typeof setInterval>>
+  signature: string
+  shown: string
+  onChange?: () => void
+}
+
+let runner: Runner | null = null
+
+function stamp(path: string): string {
+  try {
+    const stat = statSync(path)
+    return `${stat.ino}:${stat.size}:${stat.mtimeMs}`
+  } catch {
+    return 'absent'
+  }
+}
+
+/**
+ * What the connections folder looks like now. The folder is small and only a
+ * connecting app writes in it, so looking is cheaper and sturdier than a
+ * watcher: the folder may not exist yet, and Disconnect removes it whole.
+ */
+function folderSignature(): string {
+  const parts = [stamp(connectionsFile())]
+  const skills = join(connectionsDir(), 'skills')
+  const walk = (dir: string, depth: number): void => {
+    let names: string[]
+    try {
+      names = readdirSync(dir).sort()
+    } catch {
+      return
+    }
+    for (const name of names) {
+      const path = join(dir, name)
+      parts.push(`${path}=${stamp(path)}`)
+      if (depth < 4) walk(path, depth + 1)
+    }
+  }
+  walk(skills, 0)
+  return parts.join('|')
+}
+
+async function refreshAndTell(): Promise<void> {
+  try {
+    await refreshConnections()
+  } catch (err) {
+    log.error('Refreshing connections failed', err as Error)
+    return
+  }
+  if (!runner) return
+  const shown = JSON.stringify(listConnections())
+  if (shown === runner.shown) return
+  runner.shown = shown
+  try {
+    runner.onChange?.()
+  } catch (err) {
+    log.warn('A connections change listener threw', { error: err instanceof Error ? err.message : String(err) })
+  }
+}
+
+/** Refresh now and tell open pages if anything changed. Used after the operator changes a switch. */
+export function refreshConnectionsNow(): Promise<void> {
+  return refreshAndTell()
+}
+
+export async function startConnections(options: ConnectionRunnerOptions): Promise<void> {
+  stopConnections()
+  const { onChange, watchIntervalMs, recheckIntervalMs, ...deps } = options
+  configureConnections(deps)
+  runner = { timers: [], signature: folderSignature(), shown: '[]', onChange }
+  sweepConnectionResults()
+  await refreshAndTell()
+
+  const watch = setInterval(() => {
+    if (!runner) return
+    const signature = folderSignature()
+    if (signature === runner.signature) return
+    runner.signature = signature
+    void refreshAndTell()
+  }, watchIntervalMs ?? WATCH_INTERVAL_MS)
+  const recheck = setInterval(() => {
+    sweepConnectionResults()
+    if (listConnections().length > 0) void refreshAndTell()
+  }, recheckIntervalMs ?? RECHECK_INTERVAL_MS)
+  for (const timer of [watch, recheck]) (timer as { unref?: () => void }).unref?.()
+  runner.timers = [watch, recheck]
+}
+
+export function stopConnections(): void {
+  if (!runner) return
+  for (const timer of runner.timers) clearInterval(timer)
+  runner = null
+}
