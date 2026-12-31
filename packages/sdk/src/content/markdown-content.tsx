@@ -3,7 +3,7 @@
 /** Canonical rich-content implementation for the focused content entrypoint. */
 
 import { useMemo, type ReactNode } from 'react'
-import ReactMarkdown, { type Components } from 'react-markdown'
+import ReactMarkdown, { defaultUrlTransform, type Components, type UrlTransform } from 'react-markdown'
 import rehypeHighlight from 'rehype-highlight'
 import remarkGfm from 'remark-gfm'
 import {
@@ -157,6 +157,24 @@ function SafeAnchor({
   return <a href={href}>{children}</a>
 }
 
+/** Schemes that run or read something in the page or on the machine, however they are written. Never a link. */
+const BLOCKED_LINK_SCHEMES = new Set(['javascript', 'vbscript', 'data', 'file', 'blob'])
+
+/**
+ * Which URLs survive. Everything the renderer keeps by default (http, https,
+ * mailto, relative paths…), and, for a link only, a link into an app on the
+ * reader's machine (`someapp://…`): an agent that made something in a
+ * connected app hands back that kind of link, and the default would blank it.
+ * The `//` form is required and the blocked schemes stay blocked, so nothing
+ * that executes gets through; images and other sources keep the default.
+ */
+const keepAppLinks: UrlTransform = (url, key, node) => {
+  const kept = defaultUrlTransform(url)
+  if (kept || key !== 'href' || node.tagName !== 'a') return kept
+  const scheme = /^([a-z][a-z0-9+.-]*):\/\//i.exec(url)?.[1]?.toLowerCase()
+  return scheme && !BLOCKED_LINK_SCHEMES.has(scheme) ? url : ''
+}
+
 function MarkdownBody({ content, compareTo, renderInternalLink }: MarkdownContentProps) {
   const components = useMemo<Components>(() => ({
     pre: ({ children }) => <FencedCode>{children}</FencedCode>,
@@ -180,7 +198,7 @@ function MarkdownBody({ content, compareTo, renderInternalLink }: MarkdownConten
 
   if (!content.trim() && compareTo === undefined) return null
   return (
-    <ReactMarkdown remarkPlugins={[remarkGfm, [remarkComparison, compareTo], remarkManagedSections]} rehypePlugins={[rehypeHighlight]} components={components}>
+    <ReactMarkdown remarkPlugins={[remarkGfm, [remarkComparison, compareTo], remarkManagedSections]} rehypePlugins={[rehypeHighlight]} components={components} urlTransform={keepAppLinks}>
       {content}
     </ReactMarkdown>
   )
