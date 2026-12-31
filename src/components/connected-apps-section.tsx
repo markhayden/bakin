@@ -17,7 +17,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { usePluginEvent } from '@makinbakin/sdk/hooks'
 import { Inline, Stack } from '@makinbakin/sdk/layout'
 import { ListRow, ListRows, StatusBadge, type StatusTone } from '@makinbakin/sdk/patterns'
-import { Alert, AlertDescription, Button, Field, FieldDescription, FieldLabel, Skeleton, Switch, Text, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@makinbakin/sdk/ui'
+import { Alert, AlertDescription, Button, Field, FieldLabel, Skeleton, Switch, Text, Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from '@makinbakin/sdk/ui'
 import { OPERATOR_DECLARATION_HEADERS } from '@makinbakin/sdk/utils'
 
 interface ConnectionRow {
@@ -222,8 +222,10 @@ export function ConnectedAppsSection() {
                           disabled={busy !== null}
                           onCheckedChange={on => void flip(row.name, agent, on)}
                         />
-                        <FieldLabel>{agent.name}</FieldLabel>
-                        {agent.role && <FieldDescription>{agent.role}</FieldDescription>}
+                        <FieldLabel>
+                          {agent.name}
+                          {agent.role && <Text as="span" size="meta" tone="muted">{agent.role}</Text>}
+                        </FieldLabel>
                       </Field>
                     ))}
                   </Stack>
