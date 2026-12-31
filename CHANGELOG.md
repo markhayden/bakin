@@ -6,6 +6,10 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), with Ba
 
 ## [Unreleased]
 
+## [0.0.1-rc.50] - 2026-12-31
+
+Apps on your Mac can now give your agents tools, starting with Cubbyhole, and Bakin's agents move to Pi 1.12.
+
 ### Added
 - **Connected apps.** An app on your Mac can give your agents tools, with nothing to install in Bakin: choose Connect beside Bakin in the app. Settings → Integrations & Keys lists each app, whether it is answering, and a switch per agent; your main agent starts on. Cubbyhole is the first, so an agent can make a page and hand you its link. A closed app is opened in the background when an agent needs it.
 - **Links into apps work in agent replies.** A link such as `cubbyhole://…` used to render with nowhere to go.
@@ -997,5 +1001,7 @@ This is primarily an architecture release: ~380 commits, the bulk of them a beha
 
 [0.0.1-rc.48]: https://github.com/markhayden/bakin/releases/tag/v0.0.1-rc.48
 
-[Unreleased]: https://github.com/markhayden/bakin/compare/v0.0.1-rc.49...HEAD
 [0.0.1-rc.49]: https://github.com/markhayden/bakin/releases/tag/v0.0.1-rc.49
+
+[Unreleased]: https://github.com/markhayden/bakin/compare/v0.0.1-rc.50...HEAD
+[0.0.1-rc.50]: https://github.com/markhayden/bakin/releases/tag/v0.0.1-rc.50
