@@ -97,6 +97,8 @@ describe('a connected app\'s skill', () => {
 
   test('the source folder changes: the agent\'s copy matches it after the next look', async () => {
     await connect()
+    // What Finder leaves in the folder is not an edit: the copy still follows.
+    writeFileSync(join((await skillOf('main'))!.path!, '.DS_Store'), 'finder')
     writeSkill('Use the fake tools, carefully.')
     await waitUntil(async () => (await skillOf('main'))?.instructions?.includes('carefully') === true, { label: 'the copy to follow the source', timeoutMs: 5_000 })
     rmSync(join(skillSource, 'references'), { recursive: true })

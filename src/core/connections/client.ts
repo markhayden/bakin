@@ -12,14 +12,21 @@ const MAX_TOOL_NAME = 64
 const NOT_LISTENING_CODES = new Set(['ConnectionRefused', 'ECONNREFUSED', 'ECONNRESET_BEFORE_CONNECT'])
 
 const ToolsPageSchema = z.object({
-  tools: z.array(z.object({
-    name: z.string(),
-    description: z.string().optional(),
-    // Anything at all: inputs that are not an object leave that one tool out, not the page.
-    inputSchema: z.unknown().optional(),
-  })),
+  // Each read by itself below: one that makes no sense leaves that tool out, not the page.
+  tools: z.array(z.unknown()),
   nextCursor: z.string().optional(),
 })
+
+const ToolSchema = z.object({
+  name: z.string().min(1),
+  description: z.string().nullish(),
+  inputSchema: z.unknown().optional(),
+})
+
+function nameOf(raw: unknown): string {
+  const name = (raw as { name?: unknown } | null)?.name
+  return typeof name === 'string' && name ? name : '(no name)'
+}
 
 export interface ConnectionClientOptions {
   fetch?: FetchLike
@@ -109,7 +116,7 @@ export function connectionToolName(connection: string, tool: string): string {
   return `mcp__${connection}__${tool}`
 }
 
-function sortTool(connection: string, tool: { name: string; description?: string; inputSchema?: unknown }): ConnectionTool | LeftOutTool {
+function sortTool(connection: string, tool: { name: string; description?: string | null; inputSchema?: unknown }): ConnectionTool | LeftOutTool {
   const name = connectionToolName(connection, tool.name)
   if (!TOOL_NAME_RE.test(tool.name)) return { name: tool.name, reason: 'Its name has characters a model provider rejects.' }
   if (name.length > MAX_TOOL_NAME) return { name: tool.name, reason: `Its name is over ${MAX_TOOL_NAME} characters once prefixed.` }
@@ -134,8 +141,13 @@ export async function listConnectionTools(entry: ConnectionEntry, opts: Connecti
         ToolsPageSchema,
         { timeout: LIST_TIMEOUT_MS },
       )
-      for (const tool of page.tools) {
-        const sorted = sortTool(entry.name, tool)
+      for (const raw of page.tools) {
+        const tool = ToolSchema.safeParse(raw)
+        if (!tool.success) {
+          listing.leftOut.push({ name: nameOf(raw), reason: 'It is not described the way a tool is.' })
+          continue
+        }
+        const sorted = sortTool(entry.name, tool.data)
         if ('reason' in sorted) listing.leftOut.push(sorted)
         else listing.tools.push(sorted)
       }

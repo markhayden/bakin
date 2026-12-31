@@ -31,6 +31,8 @@ interface Runner {
   onChange?: () => void
   /** The last refresh failed: it is tried again at the next recheck, whatever is connected. */
   owed: boolean
+  /** The folder as it stood when the refresh now running was started. */
+  reading?: string
 }
 
 let runner: Runner | null = null
@@ -121,9 +123,14 @@ export async function startConnections(options: ConnectionRunnerOptions): Promis
       if (connectionSkillsPending() === 'busy') void retryConnectionSkills().then(tellIfChanged)
       return
     }
-    // The change counts as seen only once it has been read: a refresh that failed is tried again at the next look.
-    void refreshAndTell().then((ok) => {
-      if (ok && runner) runner.signature = signature
+    // Already being read: asking again at every look would keep a slow refresh from ever finishing.
+    if (signature === runner.reading) return
+    runner.reading = signature
+    const mine = runner
+    // Seen once tried: a refresh that failed is owed, and tried again at the next recheck, not at every look.
+    void refreshAndTell().then(() => {
+      mine.signature = signature
+      if (mine.reading === signature) mine.reading = undefined
     })
   }, watchIntervalMs ?? WATCH_INTERVAL_MS)
   const recheck = setInterval(() => {

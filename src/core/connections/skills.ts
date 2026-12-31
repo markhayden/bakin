@@ -80,7 +80,15 @@ function digest(files: Record<string, string>): string {
 function edited(skill: RuntimeSkill): boolean {
   if (skill.metadata?.userEdited) return true
   const placed = (skill.metadata?.installedBy as { digest?: unknown } | undefined)?.digest
-  return typeof placed === 'string' && placed !== digest(skill.files ?? {})
+  return typeof placed === 'string' && placed !== digest(ownFiles(skill))
+}
+
+/**
+ * A copy's files as Bakin would have written them: nothing dot-named, as none is taken from the app's folder.
+ * What Finder or an editor leaves beside them (`.DS_Store`, a swap file) is not an edit.
+ */
+function ownFiles(skill: RuntimeSkill): Record<string, string> {
+  return Object.fromEntries(Object.entries(skill.files ?? {}).filter(([name]) => !name.split('/').some((part) => part.startsWith('.'))))
 }
 
 /**
@@ -126,16 +134,22 @@ export async function syncConnectionSkills(
         notes.push({ connection, agentId, reason: 'edited' })
         continue
       }
-      if (existing && sameFiles(existing.files ?? {}, files)) continue
+      if (existing && sameFiles(ownFiles(existing), files)) continue
       // Replaced whole: a write alone would leave behind a file the app has since removed.
       if (existing) await skills.remove(connection, agentId)
-      await skills.write({
-        name: connection,
-        instructions: files['SKILL.md'],
-        // The whole skill, its SKILL.md too: one runtime writes the files it is given and nothing else.
-        files,
-        metadata: { installedBy: { source: 'connection', connection, digest: digest(files) } },
-      }, agentId)
+      try {
+        await skills.write({
+          name: connection,
+          instructions: files['SKILL.md'],
+          // The whole skill, its SKILL.md too: one runtime writes the files it is given and nothing else.
+          files,
+          metadata: { installedBy: { source: 'connection', connection, digest: digest(files) } },
+        }, agentId)
+      } catch (err) {
+        // A copy cut short has no marker and would read as the person's own from then on: none is better.
+        await skills.remove(connection, agentId).catch(() => undefined)
+        throw err
+      }
     }
   }
   const run = async (): Promise<void> => {

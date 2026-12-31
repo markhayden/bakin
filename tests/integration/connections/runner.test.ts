@@ -19,7 +19,7 @@ import { getAllExecTools } from '../../../src/core/exec-tools/registry'
 import { refreshConnectionsNow, startConnections, stopConnections } from '../../../src/core/connections/runner'
 import { listConnections, resetConnectionsForTests, setConnectionAgent } from '../../../src/core/connections/service'
 import { connectionsStatePath } from '../../../src/core/connections/state'
-import { waitUntil } from '../../helpers/wait'
+import { settleFor, waitUntil } from '../../helpers/wait'
 import { ECHO_TOOL, nativeFetch, startFakeServer, type FakeServer } from './fake-server'
 
 const servers: FakeServer[] = []
@@ -250,6 +250,22 @@ describe('the running connection service', () => {
     agents = ['main', 'helper']
     await refreshConnectionsNow()
     expect(createRuntimeExecToolProvider().list('helper').some((t) => t.name === 'mcp__fake__echo')).toBe(false)
+  })
+
+  test('a change read by a slow refresh is read once, however many looks pass meanwhile', async () => {
+    const server = fake()
+    await start()
+    let release: () => void = () => {}
+    server.holdList = new Promise<void>((resolve) => { release = resolve })
+    writeConnections({ fake: entryFor(server) })
+    const lists = () => server.requests.filter((r) => r.rpc === 'tools/list').length
+    await waitUntil(() => lists() === 1, { label: 'the refresh to be waiting on the app' })
+    await settleFor(200, 'several 25 ms looks pass while the app is slow; none may ask it again')
+    release()
+    server.holdList = null
+    await waitUntil(() => row()?.state === 'connected', { label: 'the slow refresh to finish' })
+    await settleFor(150, 'no further refresh is owed once the change has been read')
+    expect(lists()).toBe(1)
   })
 
   test('a group-readable file is owner-only after it is read, with its bytes unchanged', async () => {

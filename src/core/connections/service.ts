@@ -267,7 +267,6 @@ async function refreshOnce(): Promise<void> {
   const next: ConnectionsState = { version: 1, connections: {} }
   const isNew = file.usable.some((entry) => before.connections[entry.name]?.fingerprint !== fingerprint(entry))
   const mainAgentId = isNew ? await service.deps.mainAgentId() : undefined
-  const agents = await roster()
 
   await Promise.all(file.usable.map(async (entry) => {
     const print = fingerprint(entry)
@@ -282,6 +281,8 @@ async function refreshOnce(): Promise<void> {
       : { ...base, state: report.state === 'refused' ? 'refused' : 'not_answering', message: report.message }
   }))
 
+  // Read last: an agent made, and switched on, while the apps were being asked is one of them.
+  const agents = await roster()
   // From here to the save nothing waits, so a switch can't change in between.
   for (const [name, stored] of Object.entries(next.connections)) {
     // A switch the operator changed while the apps were being asked is the newer word.
