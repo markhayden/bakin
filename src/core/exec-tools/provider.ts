@@ -24,6 +24,7 @@ import { recordUsage } from '../usage'
 import * as registry from './registry'
 import { bumpTaskRunHeartbeat } from '../task-liveness'
 import { runAsAgentInvocation } from '../agent-invocation'
+import { connectionOfSource, isConnectionOnFor } from '../connections/service'
 
 const log = createLogger('exec-tool-provider')
 
@@ -37,9 +38,12 @@ function toDescriptor(tool: { name: string; description: string; parameters: z.Z
 
 export function createRuntimeExecToolProvider(): RuntimeExecToolProvider {
   return {
-    list(): RuntimeExecToolDescriptor[] {
+    list(agentId?: string): RuntimeExecToolDescriptor[] {
       const out: RuntimeExecToolDescriptor[] = []
       for (const tool of registry.getAllExecTools()) {
+        // A connected app's tools go only to the agents it is turned on for.
+        const connection = connectionOfSource(tool.source)
+        if (connection && !(agentId && isConnectionOnFor(connection, agentId))) continue
         try {
           out.push(toDescriptor(tool))
         } catch (err) {

@@ -2,7 +2,7 @@
  * Reading the connections file and asking each connected app for its tools
  * (criteria 4, 15, 16), against the canned outside server.
  */
-import { removeConnections, removeHome, testHome, writeConnections, connectionsFolder, connectionsPath, entryFor } from './home'
+import { removeConnections, removeHome, testHome, testRoot, writeConnections, connectionsFolder, connectionsPath, entryFor } from './home'
 import { mkdirSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
@@ -121,8 +121,8 @@ describe('inspectConnections', () => {
     for (const dir of [
       join(testHome, 'run-workspaces', 'main', 'run-1', 'connections'),
       join(testHome, 'run-workspaces', 'main', 'run-1', '.bakin', 'connections'),
-      join(testHome, 'pi', 'agents', 'main', 'workspace', 'connections'),
-      join(testHome, 'pi', 'agents', 'main', 'workspace', '.pi'),
+      join(testRoot, 'pi', 'agents', 'main', 'workspace', 'connections'),
+      join(testRoot, 'pi', 'agents', 'main', 'workspace', '.pi'),
     ]) {
       mkdirSync(dir, { recursive: true })
       writeFileSync(join(dir, 'mcp.json'), file)

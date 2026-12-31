@@ -119,7 +119,11 @@ export type AdapterTurnActivityEvent =
  * Usage recording + audit happen inside `invoke`; adapters add nothing.
  */
 export interface RuntimeExecToolProvider {
-  list(): RuntimeExecToolDescriptor[]
+  /**
+   * The tools to offer. Pass the agent the session is for: tools that belong
+   * to particular agents (a connected app's) are left out without one.
+   */
+  list(agentId?: string): RuntimeExecToolDescriptor[]
   invoke(name: string, params: Record<string, unknown>, agentId: string): Promise<RuntimeExecToolInvokeResult>
 }
 

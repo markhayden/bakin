@@ -1,0 +1,227 @@
+/**
+ * The connection service: keeps Bakin's view of connected apps current and
+ * offers their tools to the agents each one is turned on for.
+ *
+ * A connected app's tools are ordinary exec tools under the source
+ * `connection:<name>`, so usage, audit and both transports treat them like
+ * any other tool. What is different is who gets them: an agent is offered a
+ * connection's tools only while that connection is on for it, and every call
+ * checks again.
+ */
+import { createHash } from 'crypto'
+
+import { resolveMcpToolPolicy } from '../mcp-tool-policy'
+import { createLogger } from '../logger'
+import * as registry from '../exec-tools/registry'
+import { callConnectionTool, toolInputShape, type ConnectionClientOptions } from './client'
+import { readConnectionsFile } from './file'
+import { inspectConnection } from './inspect'
+import { renderConnectionResult } from './results'
+import { loadConnectionsState, saveConnectionsState, type ConnectionsState, type StoredConnection } from './state'
+import { ConnectionError, type ConnectionEntry, type ConnectionTool, type FetchLike, type LeftOutTool, type UnusableConnection } from './types'
+
+const log = createLogger('connections')
+
+const SOURCE_PREFIX = 'connection:'
+
+export interface ConnectionServiceDeps {
+  fetch?: FetchLike
+  /** The agent a new connection starts on for. */
+  mainAgentId: () => Promise<string>
+}
+
+/** What Settings and the API are told about one connection. Never the token. */
+export interface ConnectionView {
+  name: string
+  url?: string
+  state: 'connected' | 'not_answering' | 'refused' | 'unusable'
+  message?: string
+  tools: ConnectionTool[]
+  leftOut: LeftOutTool[]
+  agents: string[]
+  seenAt?: string
+}
+
+interface ServiceState {
+  deps: ConnectionServiceDeps
+  /** The usable entries of the file as last read. Tokens live only here and in the file. */
+  entries: Map<string, ConnectionEntry>
+  unusable: UnusableConnection[]
+  stored: ConnectionsState
+  refreshing: Promise<void> | null
+  again: boolean
+}
+
+const service: ServiceState = {
+  deps: { mainAgentId: async () => 'main' },
+  entries: new Map(),
+  unusable: [],
+  stored: { version: 1, connections: {} },
+  refreshing: null,
+  again: false,
+}
+
+export function configureConnections(deps: ConnectionServiceDeps): void {
+  service.deps = deps
+}
+
+function clientOptions(): ConnectionClientOptions {
+  return service.deps.fetch ? { fetch: service.deps.fetch } : {}
+}
+
+export function connectionSource(name: string): string {
+  return `${SOURCE_PREFIX}${name}`
+}
+
+/** The connection a tool belongs to, or null for a tool that is not a connected app's. */
+export function connectionOfSource(source: string | undefined): string | null {
+  return source?.startsWith(SOURCE_PREFIX) ? source.slice(SOURCE_PREFIX.length) : null
+}
+
+function fingerprint(entry: ConnectionEntry): string {
+  return createHash('sha256').update(`${entry.url}\n${entry.token}`).digest('hex')
+}
+
+/**
+ * Whether an agent may use a connection's tools: the connection is on for it,
+ * and its package does not deny it every tool. A package's allowlist of tool
+ * names does not apply: it was written before connections existed, and the
+ * switch is the operator's later, explicit choice.
+ */
+export function isConnectionOnFor(connection: string, agentId: string): boolean {
+  const stored = service.stored.connections[connection]
+  if (!stored?.agents.includes(agentId)) return false
+  return resolveMcpToolPolicy(agentId).kind !== 'deny-all'
+}
+
+async function callTool(connection: string, tool: ConnectionTool, params: Record<string, unknown>, agentId: string) {
+  if (!isConnectionOnFor(connection, agentId)) {
+    return { ok: false, error: `${connection} is not turned on for this agent. The operator turns it on in Settings, under Integrations & Keys.` }
+  }
+  const entry = service.entries.get(connection)
+  if (!entry) return { ok: false, error: `${connection} is no longer connected to Bakin.` }
+  try {
+    const result = await callConnectionTool(entry, tool.remoteName, params, clientOptions())
+    const text = renderConnectionResult(result.content)
+    return result.isError ? { ok: false, error: text || 'The app reported an error.' } : { ok: true, text }
+  } catch (err) {
+    const failure = err instanceof ConnectionError ? err : new ConnectionError('failed', err instanceof Error ? err.message : String(err))
+    // A failed call is a reason to look again, so Settings and the tools catch up.
+    void refreshConnections().catch((refreshErr: unknown) => log.warn('Refresh after a failed call failed', { error: String(refreshErr) }))
+    return { ok: false, error: `${connection}: ${failure.message}` }
+  }
+}
+
+function registerTools(connection: string, tools: ConnectionTool[]): void {
+  registry.removeExecToolsBySource(connectionSource(connection))
+  for (const tool of tools) {
+    const shape = toolInputShape(tool.inputSchema)
+    if (!shape) continue
+    try {
+      registry.addExecTool({
+        name: tool.name,
+        description: tool.description,
+        label: `Used ${connection}`,
+        parameters: shape,
+        source: connectionSource(connection),
+        // Over Bakin's MCP server, only a caller whose agent is verified.
+        requiresVerifiedAgent: true,
+        handler: (params, agentId) => callTool(connection, tool, params as Record<string, unknown>, agentId),
+      })
+    } catch (err) {
+      log.warn('Could not offer a connected app\'s tool', { connection, tool: tool.name, error: err instanceof Error ? err.message : String(err) })
+    }
+  }
+}
+
+async function refreshOnce(): Promise<void> {
+  const file = readConnectionsFile()
+  const before = loadConnectionsState()
+  const next: ConnectionsState = { version: 1, connections: {} }
+  const mainAgentId = await service.deps.mainAgentId()
+
+  await Promise.all(file.usable.map(async (entry) => {
+    const print = fingerprint(entry)
+    const known = before.connections[entry.name]
+    // A different address or token is a new connection: it starts fresh.
+    const base: StoredConnection = known?.fingerprint === print
+      ? known
+      : { fingerprint: print, agents: [mainAgentId], tools: [], leftOut: [], state: 'not_answering' }
+    const report = await inspectConnection(entry, clientOptions())
+    next.connections[entry.name] = report.state === 'connected'
+      ? { ...base, state: 'connected', message: undefined, tools: report.tools, leftOut: report.leftOut, seenAt: new Date().toISOString() }
+      : { ...base, state: report.state === 'refused' ? 'refused' : 'not_answering', message: report.message }
+  }))
+
+  saveConnectionsState(next)
+  for (const name of new Set([...Object.keys(service.stored.connections), ...Object.keys(before.connections)])) {
+    if (!next.connections[name]) registry.removeExecToolsBySource(connectionSource(name))
+  }
+  service.entries = new Map(file.usable.map((entry) => [entry.name, entry]))
+  service.unusable = file.unusable
+  service.stored = next
+  for (const [name, stored] of Object.entries(next.connections)) registerTools(name, stored.tools)
+}
+
+/**
+ * Read the connections file again, ask each app for its tools, and bring the
+ * stored state and the offered tools in line. One at a time: a request made
+ * while one runs is answered by one more run after it.
+ */
+export function refreshConnections(): Promise<void> {
+  if (service.refreshing) {
+    service.again = true
+    return service.refreshing
+  }
+  const run = async (): Promise<void> => {
+    do {
+      service.again = false
+      await refreshOnce()
+    } while (service.again)
+  }
+  service.refreshing = run().finally(() => { service.refreshing = null })
+  return service.refreshing
+}
+
+export function listConnections(): ConnectionView[] {
+  return [
+    ...Object.entries(service.stored.connections).map(([name, stored]): ConnectionView => ({
+      name,
+      url: service.entries.get(name)?.url,
+      state: stored.state,
+      ...(stored.message ? { message: stored.message } : {}),
+      tools: stored.tools,
+      leftOut: stored.leftOut,
+      agents: stored.agents,
+      ...(stored.seenAt ? { seenAt: stored.seenAt } : {}),
+    })),
+    ...service.unusable.map((u): ConnectionView => ({ name: u.name, state: 'unusable', message: u.reason, tools: [], leftOut: [], agents: [] })),
+  ]
+}
+
+export class UnknownConnectionError extends Error {}
+
+/** Turn a connection on or off for one agent. Takes effect on the agent's next turn. */
+export function setConnectionAgent(connection: string, agentId: string, on: boolean): void {
+  const stored = service.stored.connections[connection]
+  if (!stored) throw new UnknownConnectionError(`No connection named ${connection}`)
+  const agents = new Set(stored.agents)
+  if (on) agents.add(agentId)
+  else agents.delete(agentId)
+  const next: ConnectionsState = {
+    version: 1,
+    connections: { ...service.stored.connections, [connection]: { ...stored, agents: [...agents].sort() } },
+  }
+  saveConnectionsState(next)
+  service.stored = next
+}
+
+/** For tests: forget everything held in memory. */
+export function resetConnectionsForTests(): void {
+  for (const name of Object.keys(service.stored.connections)) registry.removeExecToolsBySource(connectionSource(name))
+  service.entries = new Map()
+  service.unusable = []
+  service.stored = { version: 1, connections: {} }
+  service.refreshing = null
+  service.again = false
+}

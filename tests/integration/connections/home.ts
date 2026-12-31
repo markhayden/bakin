@@ -8,10 +8,16 @@ import { join } from 'path'
 import { randomUUID } from 'crypto'
 import { mock } from 'bun:test'
 
-export const testHome = join(tmpdir(), `bakin-test-connections-${Date.now()}-${randomUUID()}`)
-process.env.BAKIN_HOME = testHome
-process.env.OPENCLAW_HOME = join(testHome, 'openclaw')
-process.env.PI_HOME = join(testHome, 'pi')
+/** Holds every home a test could reach: Bakin's, Pi's, OpenClaw's and HOME itself. */
+export const testRoot = join(tmpdir(), `bakin-test-connections-${Date.now()}-${randomUUID()}`)
+export const testHome = join(testRoot, 'bakin')
+Object.assign(process.env, {
+  HOME: testRoot,
+  BAKIN_HOME: testHome,
+  OPENCLAW_HOME: join(testRoot, 'openclaw'),
+  PI_HOME: join(testRoot, 'pi'),
+  PI_CODING_AGENT_DIR: join(testRoot, 'pi', 'agent'),
+})
 mkdirSync(testHome, { recursive: true })
 
 const paths = () => ({
@@ -28,7 +34,7 @@ const paths = () => ({
 mock.module('../../../src/core/content-dir', () => ({ getContentDir: () => testHome, getBakinPaths: paths }))
 mock.module('../../../packages/core/src/content-dir', () => ({ getContentDir: () => testHome, getBakinPaths: paths }))
 mock.module('@bakin/adapter-openclaw/home', () => ({
-  getOpenClawHome: () => join(testHome, 'openclaw'),
+  getOpenClawHome: () => join(testRoot, 'openclaw'),
   getOpenClawPath: (...parts: string[]) => join(testHome, 'openclaw', ...parts),
   resetOpenClawHome: () => {},
 }))
@@ -52,5 +58,5 @@ export function removeConnections(): void {
 }
 
 export function removeHome(): void {
-  rmSync(testHome, { recursive: true, force: true })
+  rmSync(testRoot, { recursive: true, force: true })
 }
