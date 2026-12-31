@@ -4,7 +4,7 @@ The second `AgentRuntimeAdapter` (after OpenClaw), driving the Pi coding agent (
 
 ## Architecture in one paragraph
 
-Pi is a minimal single-session coding harness — it has no agent roster, channels, cron, MCP, or daemon. The adapter supplies the multi-agent layer itself: a zod registry (`<pi-home>/agent/bakin-agents.json`) with per-agent dirs (`agents/<id>/workspace/` = the session cwd, `agents/<id>/sessions/` = the session store). Every turn opens (or resumes) one Pi `AgentSession` in-process, runs it, and disposes it; the session JSONL file on disk carries conversation state across turns.
+Pi is a minimal single-session coding harness — it has no agent roster, channels, cron, or daemon (its CLI has an MCP client, which Bakin turns never load). The adapter supplies the multi-agent layer itself: a zod registry (`<pi-home>/agent/bakin-agents.json`) with per-agent dirs (`agents/<id>/workspace/` = the session cwd, `agents/<id>/sessions/` = the session store). Every turn opens (or resumes) one Pi `AgentSession` in-process, runs it, and disposes it; the session JSONL file on disk carries conversation state across turns.
 
 ## Module map (`packages/adapter-pi/src/`)
 
@@ -28,7 +28,30 @@ Pi is a minimal single-session coding harness — it has no agent roster, channe
 | `codex-images.ts` | the codex image wire: OAuth token via Pi's ModelRegistry (refresh SDK-owned), account-id from the JWT claim, SSE `image_generation_call` → temp file; two-rung carrier ladder (#852): configured `images.carrierModel` → `DEFAULT_CARRIER_MODEL` (gpt-5.6-luna), falling through ONLY on typed `model_not_supported` (never 429/401/5xx — double-bill risk); `metadata.carrierModel` = the rung that ran, `metadata.rejectedCarriers` = the rung(s) that died (core records them as availability evidence); failures attribute to the CARRIER (qualified), not gpt-image-2 |
 | `health-checks.ts` | Doctor: pi home/registry, agents-root writable, auth providers, models available |
 
-## Load-bearing SDK facts (0.80.3, probed — do not trust docs over these; 1.0.2 deltas below)
+## Load-bearing SDK facts (0.80.3, probed — do not trust docs over these; 1.12.0 and 1.0.2 deltas below)
+
+### SDK 1.12.0 (bumped 2026-12-30)
+
+Impact on plugins and MCP, and what was only read in the changelog: `.claude/specs/pi-1.12-upgrade/REPORT.md`.
+
+- **Zero source changes to run.** pi-ai and undici (8.12.4) moved in lockstep; `bun-static-modules.ts` is still needed, but the unregistered failure
+  now names `/$bunfs/root/openai-codex.ts`.
+- **Tool arguments are repaired, not only checked** (pi-schema, 1.5.0): a lone value for an array parameter arrives as a one-item array. The
+  exec-tool zod parse still runs afterwards and stays the authority.
+- **pi's MCP client loads nothing here.** `mcp.json` in `<workspace>/.pi/` or `<pi-home>/agent/` starts no process in a Bakin turn;
+  `tests/integration/pi/upgrade-guards.test.ts` pins it against a control that does start one.
+- **`session_start` and `session_shutdown` never reach extensions.** The adapter doesn't call `session.bindExtensions()`; tools and the agent, turn and
+  tool events work without it. Same on 1.0.2.
+- **`PI_CODING_AGENT_DIR` matters for two lookups** the adapter can't pass a path to: pi's downloaded helper tools (`bin/`) and the MCP
+  client's config. Set it to `<PI_HOME>/agent` whenever `PI_HOME` is overridden, as in the live checks.
+
+### Which model a turn runs
+
+`chooseModel()` in `models.ts` is the one rule; the session, image check, usage, errors, and `capabilities()` all follow it. Order: per-turn model →
+the agent's → the routing default. If that model is **not in the catalog**, the routing default stands in when it is listed and signed
+in, else pi picks. A substituted turn reports `modelOverrideDenied: { requested }` (send metadata, stream `done` data), so core never counts it as
+proof the missing model works. **Listed but signed out is not missing**: it fails with the sign-in error. Tasks don't get this far;
+`preDispatchGate` holds them.
 
 ### SDK 1.0.2 (bumped 2026-10-04, #760 PR 13)
 
@@ -45,7 +68,7 @@ Pi is a minimal single-session coding harness — it has no agent roster, channe
 - No `systemPrompt` option on `createAgentSession` — system prompt goes through `DefaultResourceLoader` (`appendSystemPrompt`); **`await loader.reload()` before use**.
 - No AbortSignal on `prompt()` — cancellation is `session.abort()`; the adapter wires `MessageArgs.signal` to it and maps to kind `'aborted'`.
 - Tool failures are THROWN from `execute()` (no `isError` field on `AgentToolResult`; `details` is required — pass `undefined`).
-- Pi's own env override is `PI_CODING_AGENT_DIR` (NOT `PI_HOME`) — irrelevant here because the adapter passes explicit paths to every constructor.
+- Pi's own env override is `PI_CODING_AGENT_DIR` (NOT `PI_HOME`). The adapter passes explicit paths to every constructor; the exceptions are listed under 1.12.0 above.
 - Pi session JSONL **matches Bakin's session-usage parser contract 1:1** (`{type:'session'}` header; `{type:'message'}` with `message.usage.totalTokens` + `cost.total`) — the `pi-session-jsonl` tier serves raw file content and usage.db populates with zero core changes.
 - Pi's inner auto-retry (3 attempts, exponential) is tunable via `settings.runtime.settings.retry` (`{ enabled, maxRetries, baseDelayMs }`) — Bakin's dispatch owns the outer ladder; tests disable it.
 - **Auto-compaction is ON by default** (SDK settings default; long tasks compact, not die). The per-turn construction is `createTurnSettingsManager` (messaging.ts, exported) and `tests/adapter-pi/session-settings.test.ts` PINS the enabled default — an SDK flip fails the pin and forces an explicit override.
