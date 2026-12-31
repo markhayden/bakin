@@ -12,31 +12,15 @@
 import { describe, test, expect, beforeAll, beforeEach, afterAll, afterEach, mock } from 'bun:test'
 import { join } from 'path'
 import { tmpdir } from 'os'
-import { mkdirSync, rmSync, writeFileSync } from 'fs'
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'fs'
 import { randomUUID } from 'crypto'
+
+import { sealEnvironment } from './sealed-env'
 
 const testDir = join(tmpdir(), `bakin-test-pi-missing-model-${Date.now()}-${randomUUID()}`)
 const agentDir = join(testDir, 'pi', 'agent')
 
-const priorEnv = { ...process.env }
-for (const name of Object.keys(process.env)) {
-  if (/(API_?KEY|TOKEN|SECRET|CREDENTIALS)|^(AWS|AZURE|GOOGLE|GCLOUD|CLOUDFLARE|ANTHROPIC|OPENAI|GEMINI)_/i.test(name)) delete process.env[name]
-}
-process.env.HOME = testDir
-process.env.PI_HOME = join(testDir, 'pi')
-process.env.PI_CODING_AGENT_DIR = agentDir
-process.env.BAKIN_HOME = join(testDir, 'bakin')
-
-const nativeFetch = (Bun as unknown as { fetch: typeof fetch }).fetch
-const remoteRequests: string[] = []
-globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
-  const url = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url
-  if (new URL(url).hostname !== '127.0.0.1') {
-    remoteRequests.push(url)
-    throw new Error(`test refused a request to ${url}`)
-  }
-  return nativeFetch(input, init)
-}) as typeof fetch
+const { remoteRequests, restore } = sealEnvironment(testDir)
 
 const contentDirMock = () => ({
   getContentDir: () => join(testDir, 'bakin'),
@@ -47,6 +31,12 @@ mock.module('../../../packages/core/src/content-dir', contentDirMock)
 mock.module('../../../src/core/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
 }))
+mock.module('@bakin/adapter-openclaw/home', () => ({
+  getOpenClawHome: () => join(testDir, 'openclaw'),
+  getOpenClawPath: (...parts: string[]) => join(testDir, 'openclaw', ...parts),
+  resetOpenClawHome: () => {},
+}))
+mock.module('../../../src/core/watcher', () => ({ start: () => {}, stop: () => {} }))
 mock.module('../../../src/core/audit', () => ({ appendAudit: () => {} }))
 
 import type { ChatChunk, MessageArgs } from '../../../packages/core/src/adapters/runtime'
@@ -61,6 +51,8 @@ import { startFakeProvider, type FakeProvider, type FakeTurnScript } from './fak
 const GONE = 'fakeai/retired-model'
 const DEFAULT = 'fakeai/default-model'
 const SIGNED_OUT = 'signedout/listed-model'
+/** Dropped by `fakeai`, still listed by a gateway under this very id. */
+const GONE_BUT_ON_GATEWAY = 'fakeai/dropped-model'
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
 
 let provider: FakeProvider
@@ -80,6 +72,7 @@ function seedProvider(scripts: FakeTurnScript[] = [{ steps: [{ text: 'answered' 
       // The first available model takes no images; the default does.
       fakeai: { name: 'F', ...base, models: [model('first-model', ['text']), model('default-model', ['text', 'image'])] },
       signedout: { name: 'S', ...base, models: [model('listed-model', ['text'])] },
+      gateway: { name: 'G', ...base, models: [model(GONE_BUT_ON_GATEWAY, ['text'])] },
     },
   }))
   resetModelRegistry()
@@ -138,9 +131,7 @@ afterEach(() => {
 afterAll(() => {
   provider?.stop()
   closeDb()
-  for (const name of Object.keys(process.env)) if (!(name in priorEnv)) delete process.env[name]
-  Object.assign(process.env, priorEnv)
-  globalThis.fetch = nativeFetch
+  restore()
   rmSync(testDir, { recursive: true, force: true })
 })
 
@@ -149,6 +140,46 @@ describe.each(['send', 'stream'] as const)('a missing model on %s', (via) => {
     const outcome = await run(via)
     expect(requestedModels()).toEqual(['default-model'])
     expect(outcome).toEqual({ content: 'answered', model: DEFAULT, denied: { requested: GONE } })
+  })
+
+  test.each(['signed out', 'signed in'])("a gateway's copy does not stand in for it, with the gateway %s", async (gateway) => {
+    if (gateway === 'signed in') {
+      writeFileSync(join(agentDir, 'auth.json'), JSON.stringify({ fakeai: { type: 'api_key', key: 'k' }, gateway: { type: 'api_key', key: 'g' } }))
+      resetModelRegistry()
+    }
+    try {
+      await setAgentModel(GONE_BUT_ON_GATEWAY)
+      expect(await adapter.models.resolveId!(GONE_BUT_ON_GATEWAY)).toBeNull()
+      expect(await adapter.models.resolveId!(`gateway/${GONE_BUT_ON_GATEWAY}`)).toBe(`gateway/${GONE_BUT_ON_GATEWAY}`)
+      const outcome = await run(via)
+      expect(outcome).toEqual({ content: 'answered', model: DEFAULT, denied: { requested: GONE_BUT_ON_GATEWAY } })
+    } finally {
+      writeFileSync(join(agentDir, 'auth.json'), JSON.stringify({ fakeai: { type: 'api_key', key: 'k' } }))
+    }
+  })
+
+  test('a model removed from models.json while Bakin runs is gone on the next turn', async () => {
+    seedProvider([{ steps: [{ text: 'one' }] }, { steps: [{ text: 'two' }] }])
+    await setAgentModel('fakeai/first-model')
+    expect((await run(via)).denied).toBeUndefined()
+    const path = join(agentDir, 'models.json')
+    const catalog = JSON.parse(readFileSync(path, 'utf-8')) as { providers: { fakeai: { models: Array<{ id: string }> } } }
+    catalog.providers.fakeai.models = catalog.providers.fakeai.models.filter((m) => m.id !== 'first-model')
+    writeFileSync(path, JSON.stringify(catalog))
+    expect(await run(via)).toMatchObject({ model: DEFAULT, denied: { requested: 'fakeai/first-model' } })
+  })
+
+  test('a provider that reports no usage still leaves the model that ran', async () => {
+    seedProvider([{ steps: [{ text: 'answered' }], usage: { prompt: 0, completion: 0 } }])
+    expect(await run(via)).toEqual({ content: 'answered', model: DEFAULT, denied: { requested: GONE } })
+  })
+
+  test.each([
+    ['a timeout', { status: 408, errorBody: { error: { message: 'request timed out' } } }, 'timeout'],
+    ['any other failure', { status: 400, errorBody: { error: { message: 'bad request shape' } } }, 'runtime_failed'],
+  ])('%s names the model that ran', async (_label, script, kind) => {
+    seedProvider([script])
+    expect((await run(via)).error).toEqual({ kind, model: DEFAULT })
   })
 
   test('a per-turn model that is gone runs on the routing default, not the agent model', async () => {
@@ -177,7 +208,7 @@ describe.each(['send', 'stream'] as const)('a missing model on %s', (via) => {
     await setAgentModel(agentModel)
     await setDefault(defaultModel)
     const outcome = await run(via)
-    expect(outcome.error).toMatchObject({ model: SIGNED_OUT })
+    expect(outcome.error).toEqual({ kind: 'provider_cooldown', model: SIGNED_OUT })
     expect(provider.requests).toEqual([])
   })
 
@@ -221,6 +252,16 @@ test('a stream stopped partway still says its model was substituted', async () =
     if (chunk.type === 'text') controller.abort()
   }
   expect(chunks.at(-1)).toMatchObject({ type: 'done', data: { modelOverrideDenied: { requested: GONE } } })
+})
+
+test('a stream cancelled before it starts is no evidence that the missing model works', async () => {
+  recordModelRejection({ model: GONE, at: 1 })
+  const controller = new AbortController()
+  controller.abort()
+  const outcome = await run('stream', { model: GONE, signal: controller.signal }, withModelAvailabilityObservation(adapter))
+  expect(outcome.error).toBeUndefined()
+  expect(provider.requests).toEqual([])
+  expect(listModelRejections({ openOnly: true }).map((r) => r.model)).toContain(GONE)
 })
 
 test('image support for an agent with no model of its own comes from the default', async () => {

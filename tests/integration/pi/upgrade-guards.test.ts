@@ -5,22 +5,18 @@
  *   2. a single value sent for a list argument reaches the Bakin tool as a list;
  *   3. pi's own `mcp.json` files start nothing inside Bakin.
  */
-import { describe, test, expect, beforeAll, afterAll, mock } from 'bun:test'
+import { describe, test, expect, beforeAll, afterAll, afterEach, mock } from 'bun:test'
 import { join } from 'path'
 import { tmpdir } from 'os'
 import { copyFileSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'fs'
 import { randomUUID } from 'crypto'
 
-globalThis.fetch = (Bun as unknown as { fetch: typeof fetch }).fetch
+import { sealEnvironment } from './sealed-env'
 
 const testDir = join(tmpdir(), `bakin-test-pi-upgrade-${Date.now()}-${randomUUID()}`)
 const agentDir = join(testDir, 'pi', 'agent')
-process.env.PI_HOME = join(testDir, 'pi')
-process.env.BAKIN_HOME = join(testDir, 'bakin')
-// pi's MCP client looks here, not at the agentDir a session is given. Pointing
-// it at the throwaway home keeps the operator's real mcp.json out of reach.
-const priorAgentDir = process.env.PI_CODING_AGENT_DIR
-process.env.PI_CODING_AGENT_DIR = agentDir
+// Also keeps the operator's real mcp.json out of reach of pi's MCP client.
+const { remoteRequests, restore } = sealEnvironment(testDir)
 
 const contentDirMock = () => ({
   getContentDir: () => join(testDir, 'bakin'),
@@ -31,6 +27,12 @@ mock.module('../../../packages/core/src/content-dir', contentDirMock)
 mock.module('../../../src/core/logger', () => ({
   createLogger: () => ({ info: () => {}, warn: () => {}, error: () => {}, debug: () => {} }),
 }))
+mock.module('@bakin/adapter-openclaw/home', () => ({
+  getOpenClawHome: () => join(testDir, 'openclaw'),
+  getOpenClawPath: (...parts: string[]) => join(testDir, 'openclaw', ...parts),
+  resetOpenClawHome: () => {},
+}))
+mock.module('../../../src/core/watcher', () => ({ start: () => {}, stop: () => {} }))
 
 import type { RuntimeExecToolProvider } from '../../../packages/core/src/adapters/runtime'
 import { createPiRuntimeAdapter } from '../../../packages/adapter-pi/src/index'
@@ -94,9 +96,12 @@ beforeAll(async () => {
 
 afterAll(() => {
   provider?.stop()
-  if (priorAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR
-  else process.env.PI_CODING_AGENT_DIR = priorAgentDir
+  restore()
   rmSync(testDir, { recursive: true, force: true })
+})
+
+afterEach(() => {
+  expect(remoteRequests).toEqual([])
 })
 
 describe('pi SDK upgrade guards', () => {

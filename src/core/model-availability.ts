@@ -111,8 +111,9 @@ function wrapMessaging(messaging: AgentRuntimeAdapter['messaging']): AgentRuntim
             }
             yield chunk
           }
-          // Terminal done without an error chunk = the turn completed.
-          if (!sawError && !overrideDenied && args.model) noteModelSucceeded(args.model, 'stream')
+          // Terminal done without an error chunk = the turn completed, unless it
+          // was cancelled: that also ends in a done, perhaps before any request.
+          if (!sawError && !overrideDenied && !args.signal?.aborted && args.model) noteModelSucceeded(args.model, 'stream')
         },
       } satisfies AsyncIterable<ChatChunk>
     },

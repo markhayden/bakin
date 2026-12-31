@@ -109,13 +109,13 @@ export interface RuntimeTurnDiagnosis {
 export class RuntimeTurnError extends RuntimeError {
   readonly diagnosis: RuntimeTurnDiagnosis
 
-  constructor(diagnosis: RuntimeTurnDiagnosis, options?: { cause?: unknown }) {
+  constructor(diagnosis: RuntimeTurnDiagnosis, options?: { cause?: unknown; providerInfo?: RuntimeProviderInfo }) {
     super(
       diagnosis.detail
         ?? (diagnosis.reason === 'runtime_timeout'
           ? 'Runtime session timed out before reporting completion'
           : 'Runtime session died before reporting completion'),
-      { kind: 'session_death', cause: options?.cause },
+      { kind: 'session_death', cause: options?.cause, providerInfo: options?.providerInfo },
     )
     this.name = 'RuntimeTurnError'
     this.diagnosis = diagnosis

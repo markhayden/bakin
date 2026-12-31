@@ -415,13 +415,16 @@ async function openTurnSession(args: MessageArgs, deps: PiMessagingDeps): Promis
   }
 }
 
-function usageDelta(before: ReturnType<AgentSession['getSessionStats']>, after: ReturnType<AgentSession['getSessionStats']>, session: AgentSession): MessageUsage | undefined {
+function usageDelta(before: ReturnType<AgentSession['getSessionStats']>, after: ReturnType<AgentSession['getSessionStats']>, { session, choice }: TurnHandle): MessageUsage | undefined {
   const input = after.tokens.input - before.tokens.input
   const output = after.tokens.output - before.tokens.output
   const cacheRead = after.tokens.cacheRead - before.tokens.cacheRead
   const cacheWrite = after.tokens.cacheWrite - before.tokens.cacheWrite
   const total = after.tokens.total - before.tokens.total
-  if (total <= 0 && output <= 0) return undefined
+  if (total <= 0 && output <= 0) {
+    // No counts reported. A substituted turn still names what ran: nothing else does.
+    return choice.substituted ? { model: ranModel(session) } : undefined
+  }
   return {
     input: Math.max(0, input),
     output: Math.max(0, output),
@@ -630,6 +633,8 @@ export function createMessagingSurface(deps: PiMessagingDeps): AgentRuntimeAdapt
       }
       args.signal?.addEventListener('abort', onAbort, { once: true })
       try {
+        // A cancel while the session was opening fired before the listener existed.
+        if (args.signal?.aborted) throw new RuntimeError('Pi turn aborted before start', { kind: 'aborted' })
         return await fn(handle, observer)
       } finally {
         args.signal?.removeEventListener('abort', onAbort)
@@ -689,7 +694,7 @@ export function createMessagingSurface(deps: PiMessagingDeps): AgentRuntimeAdapt
           return {
             id: randomUUID(),
             content: session.getLastAssistantText() ?? observer.text,
-            usage: usageDelta(before, after, session),
+            usage: usageDelta(before, after, handle),
             metadata: { sessionId: session.sessionId, ...substitution(choice) },
           }
         })
@@ -762,13 +767,13 @@ export function createMessagingSurface(deps: PiMessagingDeps): AgentRuntimeAdapt
           throwOnTerminalFailure(observer, handle, args)
           // Usage parity with send() (conformance-pinned): the terminal done
           // carries the turn's token accounting so streamed turns are meterable.
-          streamUsage = usageDelta(before, session.getSessionStats(), session)
+          streamUsage = usageDelta(before, session.getSessionStats(), handle)
           pushDone()
         } catch (err) {
           // Whatever accounting accrued before the failure/abort — the clean
           // abort done below attaches it so partial turns still meter.
           try {
-            streamUsage = usageDelta(before, session.getSessionStats(), session)
+            streamUsage = usageDelta(before, session.getSessionStats(), handle)
           } catch { /* stats unavailable mid-teardown — leave undefined */ }
           throw toRuntimeError(err, {
             aborted: args.signal?.aborted,
@@ -842,6 +847,7 @@ function throwOnTerminalFailure(
   if (observer.text && !observer.sawDone) {
     throw buildStreamDeathError({
       sessionId: session.sessionId,
+      model: attributedModel(handle),
       partialText: observer.text,
       lastToolCall: observer.lastToolCall,
       detail: `Pi turn died after partial output: ${observer.terminalError}`,
