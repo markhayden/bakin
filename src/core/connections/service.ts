@@ -20,6 +20,7 @@ import { callConnectionTool, listConnectionTools, toolInputShape, type Connectio
 import { readConnectionsFile } from './file'
 import { inspectConnection } from './inspect'
 import { renderConnectionResult } from './results'
+import { syncConnectionSkills, type ConnectionSkillDeps, type ConnectionSkillNote } from './skills'
 import { loadConnectionsState, saveConnectionsState, type ConnectionsState, type StoredConnection } from './state'
 import { ConnectionError, type ConnectionEntry, type ConnectionTool, type FetchLike, type LeftOutTool, type UnusableConnection } from './types'
 
@@ -35,6 +36,8 @@ export interface ConnectionServiceDeps {
   openApp?: (appPath: string) => void
   /** How long to wait for an app just opened to start answering. */
   openWaitMs?: number
+  /** The runtime's skills and roster. Without it no skill is placed (tests of tools alone). */
+  skills?: ConnectionSkillDeps
 }
 
 /** What Settings and the API are told about one connection. Never the token. */
@@ -47,6 +50,8 @@ export interface ConnectionView {
   leftOut: LeftOutTool[]
   agents: string[]
   seenAt?: string
+  /** Agents whose copy of this connection's skill is their own, so Bakin left it alone. */
+  skillNotes: Array<Omit<ConnectionSkillNote, 'connection'>>
 }
 
 interface ServiceState {
@@ -59,6 +64,9 @@ interface ServiceState {
   again: boolean
   /** When each connection's app was last opened, so it is opened at most once a minute. */
   opened: Map<string, number>
+  skillNotes: ConnectionSkillNote[]
+  /** Skills could not be written last time (an install held the lock): try again soon. */
+  skillsPending: boolean
 }
 
 const service: ServiceState = {
@@ -69,6 +77,8 @@ const service: ServiceState = {
   refreshing: null,
   again: false,
   opened: new Map(),
+  skillNotes: [],
+  skillsPending: false,
 }
 
 const OPEN_AT_MOST_EVERY_MS = 60_000
@@ -240,6 +250,24 @@ async function refreshOnce(): Promise<void> {
   service.unusable = file.unusable
   service.stored = next
   for (const [name, stored] of Object.entries(next.connections)) registerTools(name, stored.tools)
+  await syncSkills()
+}
+
+/** Give each agent the skills of the connections it has on, and take back the rest. */
+async function syncSkills(): Promise<void> {
+  if (!service.deps.skills) return
+  const result = await syncConnectionSkills(Object.keys(service.stored.connections), isConnectionOnFor, service.deps.skills)
+  service.skillsPending = !result.done
+  if (result.done) service.skillNotes = result.notes
+}
+
+/** Whether a skill change is still owed because an install or sync was running. */
+export function connectionSkillsPending(): boolean {
+  return service.skillsPending
+}
+
+export function retryConnectionSkills(): Promise<void> {
+  return syncSkills()
 }
 
 /**
@@ -273,15 +301,20 @@ export function listConnections(): ConnectionView[] {
       leftOut: stored.leftOut,
       agents: stored.agents,
       ...(stored.seenAt ? { seenAt: stored.seenAt } : {}),
+      skillNotes: service.skillNotes.filter((n) => n.connection === name).map(({ agentId, reason }) => ({ agentId, reason })),
     })),
-    ...service.unusable.map((u): ConnectionView => ({ name: u.name, state: 'unusable', message: u.reason, tools: [], leftOut: [], agents: [] })),
+    ...service.unusable.map((u): ConnectionView => ({ name: u.name, state: 'unusable', message: u.reason, tools: [], leftOut: [], agents: [], skillNotes: [] })),
   ]
 }
 
 export class UnknownConnectionError extends Error {}
 
-/** Turn a connection on or off for one agent. Takes effect on the agent's next turn. */
-export function setConnectionAgent(connection: string, agentId: string, on: boolean): void {
+/**
+ * Turn a connection on or off for one agent. The switch and the tools change
+ * at once, for the agent's next turn; the promise settles when its skill has
+ * followed (or been left for the next look, when an install is running).
+ */
+export function setConnectionAgent(connection: string, agentId: string, on: boolean): Promise<void> {
   const stored = service.stored.connections[connection]
   if (!stored) throw new UnknownConnectionError(`No connection named ${connection}`)
   const agents = new Set(stored.agents)
@@ -293,6 +326,7 @@ export function setConnectionAgent(connection: string, agentId: string, on: bool
   }
   saveConnectionsState(next)
   service.stored = next
+  return syncSkills()
 }
 
 /** For tests: forget everything held in memory. */
@@ -304,4 +338,6 @@ export function resetConnectionsForTests(): void {
   service.refreshing = null
   service.again = false
   service.opened = new Map()
+  service.skillNotes = []
+  service.skillsPending = false
 }

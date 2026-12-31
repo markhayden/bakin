@@ -176,6 +176,10 @@ const eventBus = new BakinEventBus(broadcast)
     const { getRuntimeMainAgentId } = await import('./packages/core/src/adapters/runtime/helpers')
     await startConnections({
       mainAgentId: () => getRuntimeMainAgentId(appServices.runtime),
+      skills: {
+        skills: () => appServices.runtime.skills,
+        agentIds: async () => (await appServices.runtime.agents.list()).map((agent) => agent.id),
+      },
       onChange: () => broadcast({ type: 'plugin-event', event: 'connections.changed', timestamp: new Date().toISOString() }),
     })
   } catch (err) {

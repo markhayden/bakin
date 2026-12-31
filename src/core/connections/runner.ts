@@ -10,7 +10,7 @@ import { join } from 'path'
 import { createLogger } from '../logger'
 import { connectionsDir, connectionsFile } from './file'
 import { sweepConnectionResults } from './results'
-import { configureConnections, listConnections, refreshConnections, type ConnectionServiceDeps } from './service'
+import { configureConnections, connectionSkillsPending, listConnections, refreshConnections, retryConnectionSkills, type ConnectionServiceDeps } from './service'
 
 const log = createLogger('connections')
 
@@ -74,6 +74,10 @@ async function refreshAndTell(): Promise<void> {
     log.error('Refreshing connections failed', err as Error)
     return
   }
+  tellIfChanged()
+}
+
+function tellIfChanged(): void {
   if (!runner) return
   const shown = JSON.stringify(listConnections())
   if (shown === runner.shown) return
@@ -101,7 +105,11 @@ export async function startConnections(options: ConnectionRunnerOptions): Promis
   const watch = setInterval(() => {
     if (!runner) return
     const signature = folderSignature()
-    if (signature === runner.signature) return
+    if (signature === runner.signature) {
+      // A skill change an install made us put off: place it as soon as the lock is free.
+      if (connectionSkillsPending()) void retryConnectionSkills().then(tellIfChanged)
+      return
+    }
     runner.signature = signature
     void refreshAndTell()
   }, watchIntervalMs ?? WATCH_INTERVAL_MS)
