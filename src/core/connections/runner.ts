@@ -29,6 +29,8 @@ interface Runner {
   signature: string
   shown: string
   onChange?: () => void
+  /** The last refresh failed: it is tried again at the next recheck, whatever is connected. */
+  owed: boolean
 }
 
 let runner: Runner | null = null
@@ -67,14 +69,18 @@ function folderSignature(): string {
   return parts.join('|')
 }
 
-async function refreshAndTell(): Promise<void> {
+/** Resolves true when the refresh went through. */
+async function refreshAndTell(): Promise<boolean> {
   try {
     await refreshConnections()
   } catch (err) {
     log.error('Refreshing connections failed', err as Error)
-    return
+    if (runner) runner.owed = true
+    return false
   }
+  if (runner) runner.owed = false
   tellIfChanged()
+  return true
 }
 
 function tellIfChanged(): void {
@@ -95,15 +101,15 @@ export function announceConnections(): void {
 }
 
 /** Look again now and tell open pages if anything changed. */
-export function refreshConnectionsNow(): Promise<void> {
-  return refreshAndTell()
+export async function refreshConnectionsNow(): Promise<void> {
+  await refreshAndTell()
 }
 
 export async function startConnections(options: ConnectionRunnerOptions): Promise<void> {
   stopConnections()
   const { onChange, watchIntervalMs, recheckIntervalMs, ...deps } = options
   configureConnections(deps)
-  runner = { timers: [], signature: folderSignature(), shown: '[]', onChange }
+  runner = { timers: [], signature: folderSignature(), shown: '[]', onChange, owed: false }
   sweepConnectionResults()
   await refreshAndTell()
 
@@ -112,15 +118,18 @@ export async function startConnections(options: ConnectionRunnerOptions): Promis
     const signature = folderSignature()
     if (signature === runner.signature) {
       // A skill change an install made us put off: place it as soon as the lock is free.
-      if (connectionSkillsPending()) void retryConnectionSkills().then(tellIfChanged)
+      if (connectionSkillsPending() === 'busy') void retryConnectionSkills().then(tellIfChanged)
       return
     }
-    runner.signature = signature
-    void refreshAndTell()
+    // The change counts as seen only once it has been read: a refresh that failed is tried again at the next look.
+    void refreshAndTell().then((ok) => {
+      if (ok && runner) runner.signature = signature
+    })
   }, watchIntervalMs ?? WATCH_INTERVAL_MS)
   const recheck = setInterval(() => {
     sweepConnectionResults()
-    if (listConnections().length > 0) void refreshAndTell()
+    // Also with nothing connected, when a skill of a connection that is gone could not be taken back.
+    if (listConnections().length > 0 || connectionSkillsPending() || runner?.owed) void refreshAndTell()
   }, recheckIntervalMs ?? RECHECK_INTERVAL_MS)
   for (const timer of [watch, recheck]) (timer as { unref?: () => void }).unref?.()
   runner.timers = [watch, recheck]

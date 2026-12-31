@@ -3,7 +3,7 @@
  * current, and never lets the token out (criteria 3, 9, 11, 12, 14).
  */
 import { connectionsFolder, connectionsPath, entryFor, removeConnections, removeHome, testHome, writeConnections } from './home'
-import { existsSync, readFileSync, readdirSync, statSync } from 'fs'
+import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { afterAll, afterEach, describe, expect, mock, test } from 'bun:test'
 
@@ -16,7 +16,7 @@ mock.module('../../../src/core/watcher', () => ({ start: () => {}, stop: () => {
 
 import { createRuntimeExecToolProvider } from '../../../src/core/exec-tools/provider'
 import { getAllExecTools } from '../../../src/core/exec-tools/registry'
-import { startConnections, stopConnections } from '../../../src/core/connections/runner'
+import { refreshConnectionsNow, startConnections, stopConnections } from '../../../src/core/connections/runner'
 import { listConnections, resetConnectionsForTests, setConnectionAgent } from '../../../src/core/connections/service'
 import { connectionsStatePath } from '../../../src/core/connections/state'
 import { waitUntil } from '../../helpers/wait'
@@ -174,6 +174,82 @@ describe('the running connection service', () => {
 
     fake({ port, token })
     await waitUntil(() => row()?.state === 'connected', { label: 'the row to read connected again', timeoutMs: 5_000 })
+  })
+
+  test('a switch changed while an app is being asked stays as the operator left it', async () => {
+    const server = fake()
+    writeConnections({ fake: entryFor(server) })
+    await start()
+    setConnectionAgent('fake', 'helper', true)
+    let release: () => void = () => {}
+    server.holdList = new Promise<void>((resolve) => { release = resolve })
+    const lists = () => server.requests.filter((r) => r.rpc === 'tools/list').length
+    const before = lists()
+    const refresh = refreshConnectionsNow()
+    await waitUntil(() => lists() > before, { label: 'the refresh to be waiting on the app' })
+    setConnectionAgent('fake', 'helper', false)
+    setConnectionAgent('fake', 'main', false)
+    release()
+    server.holdList = null
+    await refresh
+    expect(row()!.agents).toEqual([])
+    expect(JSON.parse(readFileSync(connectionsStatePath(), 'utf-8')).connections.fake.agents).toEqual([])
+  })
+
+  test('a connections file that stops being readable keeps every switch and tool until it reads again', async () => {
+    const server = fake()
+    writeConnections({ fake: entryFor(server) })
+    await start()
+    setConnectionAgent('fake', 'helper', true)
+    writeFileSync(connectionsPath, '{ "mcpServers": ')
+    await waitUntil(() => row('mcp.json')?.state === 'unusable', { label: 'the unreadable file to be reported' })
+    expect(row()!.agents).toEqual(['helper', 'main'])
+    expect(offered()).toEqual(['mcp__fake__echo'])
+    writeConnections({ fake: entryFor(server) })
+    await waitUntil(() => row('mcp.json') === undefined, { label: 'the file to read again' })
+    expect(row()!.agents).toEqual(['helper', 'main'])
+  })
+
+  test('what was known last time is offered at start before the app has answered', async () => {
+    const server = fake()
+    writeConnections({ fake: entryFor(server) })
+    await start()
+    setConnectionAgent('fake', 'helper', true)
+    stopConnections()
+    resetConnectionsForTests()
+    expect(offered()).toEqual([])
+
+    let release: () => void = () => {}
+    server.holdList = new Promise<void>((resolve) => { release = resolve })
+    const starting = start()
+    await waitUntil(() => offered().length > 0, { label: 'the kept tools to be offered while the app is still being asked' })
+    expect(createRuntimeExecToolProvider().list('helper').some((t) => t.name === 'mcp__fake__echo')).toBe(true)
+    release()
+    server.holdList = null
+    await starting
+    expect(row()!.agents).toEqual(['helper', 'main'])
+  })
+
+  test('an agent that is gone keeps no switch, so one made later with its id starts without the tools', async () => {
+    const server = fake()
+    writeConnections({ fake: entryFor(server) })
+    let agents = ['main', 'helper']
+    await startConnections({
+      fetch: nativeFetch,
+      mainAgentId: async () => 'main',
+      skills: {
+        skills: () => ({ list: async () => [], get: async () => null, write: async () => {}, remove: async () => {} }) as never,
+        agentIds: async () => agents,
+      },
+      watchIntervalMs: 25,
+    })
+    await setConnectionAgent('fake', 'helper', true)
+    agents = ['main']
+    await refreshConnectionsNow()
+    expect(row()!.agents).toEqual(['main'])
+    agents = ['main', 'helper']
+    await refreshConnectionsNow()
+    expect(createRuntimeExecToolProvider().list('helper').some((t) => t.name === 'mcp__fake__echo')).toBe(false)
   })
 
   test('a group-readable file is owner-only after it is read, with its bytes unchanged', async () => {

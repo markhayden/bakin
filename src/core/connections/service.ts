@@ -66,7 +66,10 @@ interface ServiceState {
   opened: Map<string, number>
   skillNotes: ConnectionSkillNote[]
   /** Skills could not be written last time (an install held the lock): try again soon. */
-  skillsPending: boolean
+  skillsPending: false | 'busy' | 'failed'
+  syncing: Promise<void>
+  /** What was known when Bakin last ran has been read and offered. */
+  loaded: boolean
 }
 
 const service: ServiceState = {
@@ -79,6 +82,8 @@ const service: ServiceState = {
   opened: new Map(),
   skillNotes: [],
   skillsPending: false,
+  syncing: Promise.resolve(),
+  loaded: false,
 }
 
 const OPEN_AT_MOST_EVERY_MS = 60_000
@@ -223,11 +228,46 @@ function registerTools(connection: string, tools: ConnectionTool[]): void {
   }
 }
 
+/** The agents there are, or nothing when that can't be told just now. */
+async function roster(): Promise<Set<string> | undefined> {
+  try {
+    const ids = await service.deps.skills?.agentIds()
+    return ids && ids.length > 0 ? new Set(ids) : undefined
+  } catch (err) {
+    log.warn('Could not read the agents for connected apps', { error: err instanceof Error ? err.message : String(err) })
+    return undefined
+  }
+}
+
 async function refreshOnce(): Promise<void> {
   const file = readConnectionsFile()
-  const before = loadConnectionsState()
+  if (file.unreadable) {
+    // A file that can't be read says nothing about what is connected. Taking it for "nothing" would throw away
+    // every switch and skill; what is known stays until the file reads again, and Settings says why.
+    service.unusable = file.unusable
+    return
+  }
+  if (!service.loaded) {
+    // First, and before anything is asked of an app or the runtime: what was known when Bakin last ran is offered
+    // again, so a slow app or a failed refresh never leaves agents without the tools they had.
+    const kept = loadConnectionsState()
+    service.entries = new Map(file.usable.map((entry) => [entry.name, entry]))
+    service.stored = {
+      version: 1,
+      connections: Object.fromEntries(file.usable.flatMap((entry) => {
+        const known = kept.connections[entry.name]
+        return known?.fingerprint === fingerprint(entry) ? [[entry.name, known] as const] : []
+      })),
+    }
+    for (const [name, stored] of Object.entries(service.stored.connections)) registerTools(name, stored.tools)
+    service.loaded = true
+  }
+  // From here on what Bakin holds is the word on who is switched on: the file on disk is its record, read once.
+  const before = service.stored
   const next: ConnectionsState = { version: 1, connections: {} }
-  const mainAgentId = await service.deps.mainAgentId()
+  const isNew = file.usable.some((entry) => before.connections[entry.name]?.fingerprint !== fingerprint(entry))
+  const mainAgentId = isNew ? await service.deps.mainAgentId() : undefined
+  const agents = await roster()
 
   await Promise.all(file.usable.map(async (entry) => {
     const print = fingerprint(entry)
@@ -235,13 +275,21 @@ async function refreshOnce(): Promise<void> {
     // A different address or token is a new connection: it starts fresh.
     const base: StoredConnection = known?.fingerprint === print
       ? known
-      : { fingerprint: print, agents: [mainAgentId], tools: [], leftOut: [], state: 'not_answering' }
+      : { fingerprint: print, agents: mainAgentId ? [mainAgentId] : [], tools: [], leftOut: [], state: 'not_answering' }
     const report = await inspectConnection(entry, clientOptions())
     next.connections[entry.name] = report.state === 'connected'
       ? { ...base, state: 'connected', message: undefined, tools: report.tools, leftOut: report.leftOut, seenAt: new Date().toISOString() }
       : { ...base, state: report.state === 'refused' ? 'refused' : 'not_answering', message: report.message }
   }))
 
+  // From here to the save nothing waits, so a switch can't change in between.
+  for (const [name, stored] of Object.entries(next.connections)) {
+    // A switch the operator changed while the apps were being asked is the newer word.
+    const now = service.stored.connections[name]
+    const chosen = now?.fingerprint === stored.fingerprint ? now.agents : stored.agents
+    // An agent that is gone keeps no switch: one made later with its id starts without the tools.
+    next.connections[name] = { ...stored, agents: agents ? chosen.filter((id) => agents.has(id)) : chosen }
+  }
   saveConnectionsState(next)
   for (const name of new Set([...Object.keys(service.stored.connections), ...Object.keys(before.connections)])) {
     if (!next.connections[name]) registry.removeExecToolsBySource(connectionSource(name))
@@ -253,16 +301,28 @@ async function refreshOnce(): Promise<void> {
   await syncSkills()
 }
 
-/** Give each agent the skills of the connections it has on, and take back the rest. */
-async function syncSkills(): Promise<void> {
-  if (!service.deps.skills) return
-  const result = await syncConnectionSkills(Object.keys(service.stored.connections), isConnectionOnFor, service.deps.skills)
-  service.skillsPending = !result.done
-  if (result.done) service.skillNotes = result.notes
+/**
+ * Give each agent the skills of the connections it has on, and take back the rest. One at a time, each from the
+ * switches as they stand when its turn comes: two at once would find each other holding the lock.
+ */
+function syncSkills(): Promise<void> {
+  const run = service.syncing.then(syncSkillsOnce)
+  service.syncing = run.catch(() => undefined)
+  return run
 }
 
-/** Whether a skill change is still owed because an install or sync was running. */
-export function connectionSkillsPending(): boolean {
+async function syncSkillsOnce(): Promise<void> {
+  if (!service.deps.skills) return
+  const result = await syncConnectionSkills(Object.keys(service.stored.connections), isConnectionOnFor, service.deps.skills)
+  service.skillsPending = result.done ? false : result.busy ? 'busy' : 'failed'
+  if (!result.busy) service.skillNotes = result.notes
+}
+
+/**
+ * Whether a skill change is still owed: `busy` because an install or sync held the lock (soon free), `failed`
+ * because the runtime refused a write or a removal (tried again at the next recheck).
+ */
+export function connectionSkillsPending(): false | 'busy' | 'failed' {
   return service.skillsPending
 }
 
@@ -340,4 +400,6 @@ export function resetConnectionsForTests(): void {
   service.opened = new Map()
   service.skillNotes = []
   service.skillsPending = false
+  service.syncing = Promise.resolve()
+  service.loaded = false
 }

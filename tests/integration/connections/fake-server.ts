@@ -45,6 +45,8 @@ export interface FakeServer {
   refuse: { status: number; body: Record<string, unknown> } | null
   /** When set, a tools/call POST is accepted and then answered by this instead. */
   onCall: ((req: Request) => Response | Promise<Response>) | null
+  /** While set, `tools/list` waits for it before answering. */
+  holdList: Promise<void> | null
   stop: () => void
 }
 
@@ -68,6 +70,7 @@ export function startFakeServer(opts: { tools?: FakeTool[]; token?: string; port
     tools: opts.tools ?? [ECHO_TOOL],
     refuse: null,
     onCall: null,
+    holdList: null,
     stop: () => undefined,
   }
   const server = bunServe({
@@ -95,11 +98,12 @@ export function startFakeServer(opts: { tools?: FakeTool[]; token?: string; port
             serverInfo: { name: 'fake', version: '0.0.0' },
           })
         case 'tools/list':
+          if (state.holdList) await state.holdList
           return answer({
             tools: state.tools.map((t) => ({
               name: t.name,
               description: t.description,
-              inputSchema: t.inputSchema ?? { type: 'object', properties: {} },
+              inputSchema: 'inputSchema' in t ? t.inputSchema : { type: 'object', properties: {} },
             })),
           })
         case 'tools/call': {

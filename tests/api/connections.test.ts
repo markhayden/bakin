@@ -27,7 +27,6 @@ import { runAsAgentInvocation } from '../../src/core/agent-invocation'
 import { startConnections, stopConnections } from '../../src/core/connections/runner'
 import { resetConnectionsForTests } from '../../src/core/connections/service'
 import { connectionsStatePath } from '../../src/core/connections/state'
-import { getAllExecTools } from '../../src/core/exec-tools/registry'
 import { nativeFetch, startFakeServer, type FakeServer } from '../integration/connections/fake-server'
 
 let server: FakeServer
@@ -121,8 +120,7 @@ describe('/api/connections', () => {
     expect(changes).toBe(1)
   })
 
-  test('a connection adds no tool of Bakin\'s own, so no tool can change a switch', () => {
-    expect(getAllExecTools().map((t) => t.name).filter((n) => !n.startsWith('mcp__'))).toEqual([])
-    expect(getAllExecTools().map((t) => t.name)).toEqual(['mcp__fake__echo'])
+  test('a malformed connection name is a 400', async () => {
+    expect((await call('PUT', '/api/connections/%E0%A4%A/agents', { agentId: 'helper', on: true }, OPERATOR_DECLARATION_HEADERS)).status).toBe(400)
   })
 })

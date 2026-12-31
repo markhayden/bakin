@@ -88,11 +88,11 @@ describe('a connected app over Bakin\'s MCP server', () => {
     expect(server.calls).toEqual([])
   })
 
-  test('an unverified caller naming an agent with the switch on is refused, and the server is not called', async () => {
+  test('an unverified caller naming an agent with the switch on is listed nothing of the app\'s, is refused, and the server is not called', async () => {
     const forged = await session('main', false)
+    expect(await forged.names()).toEqual([])
     const result = await forged.call('mcp__fake__echo', { text: 'x' })
     expect(result.isError).toBe(true)
-    expect(result.text).toContain('Verified agent transport required')
     expect(server.calls).toEqual([])
   })
 

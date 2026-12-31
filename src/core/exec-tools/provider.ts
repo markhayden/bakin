@@ -40,10 +40,17 @@ export function createRuntimeExecToolProvider(): RuntimeExecToolProvider {
   return {
     list(agentId?: string): RuntimeExecToolDescriptor[] {
       const out: RuntimeExecToolDescriptor[] = []
+      // Asked once for each connection, not once for each of its tools.
+      const on = new Map<string, boolean>()
+      const isOn = (connection: string): boolean => {
+        if (!agentId) return false
+        if (!on.has(connection)) on.set(connection, isConnectionOnFor(connection, agentId))
+        return on.get(connection)!
+      }
       for (const tool of registry.getAllExecTools()) {
         // A connected app's tools go only to the agents it is turned on for.
         const connection = connectionOfSource(tool.source)
-        if (connection && !(agentId && isConnectionOnFor(connection, agentId))) continue
+        if (connection && !isOn(connection)) continue
         try {
           out.push(toDescriptor(tool))
         } catch (err) {

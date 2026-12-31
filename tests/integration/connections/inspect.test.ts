@@ -83,13 +83,15 @@ describe('inspectConnections', () => {
         { name: 'x'.repeat(60) },
         { name: 'bad.name' },
         { name: 'listy', inputSchema: { type: 'array', items: { type: 'string' } } },
+        { name: 'nothing', inputSchema: null as never },
+        { name: 'wordy', inputSchema: 'any' as never },
         { name: 'plain' },
       ],
     })
     writeConnections({ fake: entryFor(server) })
     const [report] = await inspect()
     expect(report!.tools.map((t) => t.name)).toEqual(['mcp__fake__echo', 'mcp__fake__plain'])
-    expect(report!.leftOut.map((t) => t.name)).toEqual(['x'.repeat(60), 'bad.name', 'listy'])
+    expect(report!.leftOut.map((t) => t.name)).toEqual(['x'.repeat(60), 'bad.name', 'listy', 'nothing', 'wordy'])
     for (const left of report!.leftOut) expect(left.reason).toBeTruthy()
   })
 

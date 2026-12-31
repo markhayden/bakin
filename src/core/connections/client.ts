@@ -15,7 +15,8 @@ const ToolsPageSchema = z.object({
   tools: z.array(z.object({
     name: z.string(),
     description: z.string().optional(),
-    inputSchema: z.record(z.string(), z.unknown()).default({}),
+    // Anything at all: inputs that are not an object leave that one tool out, not the page.
+    inputSchema: z.unknown().optional(),
   })),
   nextCursor: z.string().optional(),
 })
@@ -108,12 +109,15 @@ export function connectionToolName(connection: string, tool: string): string {
   return `mcp__${connection}__${tool}`
 }
 
-function sortTool(connection: string, tool: { name: string; description?: string; inputSchema: Record<string, unknown> }): ConnectionTool | LeftOutTool {
+function sortTool(connection: string, tool: { name: string; description?: string; inputSchema?: unknown }): ConnectionTool | LeftOutTool {
   const name = connectionToolName(connection, tool.name)
   if (!TOOL_NAME_RE.test(tool.name)) return { name: tool.name, reason: 'Its name has characters a model provider rejects.' }
   if (name.length > MAX_TOOL_NAME) return { name: tool.name, reason: `Its name is over ${MAX_TOOL_NAME} characters once prefixed.` }
-  if (!toolInputShape(tool.inputSchema)) return { name: tool.name, reason: 'Its inputs are not a plain list of named inputs.' }
-  return { name, remoteName: tool.name, description: tool.description ?? '', inputSchema: tool.inputSchema }
+  const inputs = tool.inputSchema
+  if (typeof inputs !== 'object' || inputs === null || Array.isArray(inputs) || !toolInputShape(inputs as Record<string, unknown>)) {
+    return { name: tool.name, reason: 'Its inputs are not a plain list of named inputs.' }
+  }
+  return { name, remoteName: tool.name, description: tool.description ?? '', inputSchema: inputs as Record<string, unknown> }
 }
 
 /** Ask a connected app which tools it offers. Throws a ConnectionError when it doesn't answer. */

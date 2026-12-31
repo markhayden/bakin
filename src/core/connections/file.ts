@@ -35,6 +35,8 @@ const EntrySchema = z.object({
 export interface ConnectionsFileRead {
   usable: ConnectionEntry[]
   unusable: UnusableConnection[]
+  /** The file is there and can't be read: it says nothing about what is connected. */
+  unreadable?: true
 }
 
 function readEntry(name: string, raw: unknown): ConnectionEntry | UnusableConnection {
@@ -84,7 +86,7 @@ export function readConnectionsFile(): ConnectionsFileRead {
   try {
     servers = FileSchema.parse(JSON.parse(readFileSync(path, 'utf-8'))).mcpServers
   } catch {
-    return { usable: [], unusable: [{ name: 'mcp.json', reason: 'The connections file is not one Bakin can read.' }] }
+    return { usable: [], unusable: [{ name: 'mcp.json', reason: 'The connections file is not one Bakin can read.' }], unreadable: true }
   }
   const usable: ConnectionEntry[] = []
   const unusable: UnusableConnection[] = []

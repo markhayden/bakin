@@ -142,9 +142,16 @@ export function registerTools(server: McpServer, getAgent: () => string, verifie
   }
   const denialReason = (tool: { source?: string }): string =>
     connectionOfSource(tool.source) ? 'this connected app is not turned on for this agent' : describeMcpToolDenial(policy)
+  // Asked once for each connection, not once for each of its tools. A caller whose agent is not verified is listed
+  // none of them: it could not call one, and has no business reading what an app offers.
+  const on = new Map<string, boolean>()
+  const isOn = (connection: string): boolean => {
+    if (!on.has(connection)) on.set(connection, verified && isConnectionOnFor(connection, getAgent()))
+    return on.get(connection)!
+  }
   for (const tool of getAllExecTools()) {
     const connection = connectionOfSource(tool.source)
-    if (connection && !isConnectionOnFor(connection, getAgent())) withheld.add(tool.name)
+    if (connection && !isOn(connection)) withheld.add(tool.name)
     const registered = server.tool(
       tool.name,
       tool.description,

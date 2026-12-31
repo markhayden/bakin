@@ -73,7 +73,12 @@ export async function handler(req: Request, url: URL): Promise<Response> {
     }
     const parsed = switchBody.safeParse(await req.json().catch(() => null))
     if (!parsed.success) return fail(400, parsed.error.issues[0]?.message ?? 'invalid request')
-    const connection = decodeURIComponent(name)
+    let connection: string
+    try {
+      connection = decodeURIComponent(name)
+    } catch {
+      return fail(400, 'invalid connection name')
+    }
     if (!(await roster()).some((agent) => agent.id === parsed.data.agentId)) return fail(404, `No agent with the id ${parsed.data.agentId}`)
     try {
       await setConnectionAgent(connection, parsed.data.agentId, parsed.data.on)

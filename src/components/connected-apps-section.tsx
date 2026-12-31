@@ -13,7 +13,7 @@
  * primitives/switch.stories.tsx — a Switch in a horizontal Field, for a
  * setting that takes effect at once.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { usePluginEvent } from '@makinbakin/sdk/hooks'
 import { Inline, Stack } from '@makinbakin/sdk/layout'
 import { ListRow, ListRows, StatusBadge, type StatusTone } from '@makinbakin/sdk/patterns'
@@ -100,22 +100,32 @@ export function ConnectedAppsSection() {
   const [saveError, setSaveError] = useState<string | null>(null)
   const [busy, setBusy] = useState<string | null>(null)
 
+  // Each request takes a number; an answer is shown only if nothing was asked after it, so a slow read can never
+  // put an older picture over a switch just saved.
+  const asked = useRef(0)
+  const show = useCallback(async (request: Promise<Response>) => {
+    const mine = ++asked.current
+    const next = await readSnapshot(await request)
+    if (mine === asked.current) setSnapshot(next)
+  }, [])
+
   const load = useCallback(async (check = false) => {
     try {
-      const res = await fetch(check ? '/api/connections/check' : '/api/connections', {
+      await show(fetch(check ? '/api/connections/check' : '/api/connections', {
         method: check ? 'POST' : 'GET',
         signal: AbortSignal.timeout(15_000),
-      })
-      setSnapshot(await readSnapshot(res))
+      }))
       setLoadError(null)
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Connected apps could not be loaded.')
     }
-  }, [])
+  }, [show])
 
   // Show what Bakin already knows at once, then ask each app again.
   useEffect(() => { void load().then(() => load(true)) }, [load])
   usePluginEvent('connections.changed', () => { void load() })
+  // An agent added, renamed or removed changes the list of switches.
+  usePluginEvent('team.agent_changed', () => { void load() })
 
   const flip = async (connection: string, agent: AgentRow, on: boolean) => {
     const id = `${connection}:${agent.id}`
@@ -123,12 +133,11 @@ export function ConnectedAppsSection() {
     setBusy(id)
     setSaveError(null)
     try {
-      const res = await fetch(`/api/connections/${encodeURIComponent(connection)}/agents`, {
+      await show(fetch(`/api/connections/${encodeURIComponent(connection)}/agents`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json', ...OPERATOR_DECLARATION_HEADERS },
         body: JSON.stringify({ agentId: agent.id, on }),
-      })
-      setSnapshot(await readSnapshot(res))
+      }))
     } catch (err) {
       // The switch shows what is stored, so a failed save leaves it where it was.
       setSaveError(`${displayName(connection)} was not changed for ${agent.name}: ${err instanceof Error ? err.message : String(err)}`)
