@@ -3,7 +3,7 @@
  *
  * Sets BAKIN_DEV=1, primes the dist/ tree with a one-shot build, compiles
  * the dev-client bundle into packages/host/public/__bakin-dev/, wires
- * chokidar watchers for shell / plugin / SDK source + Tailwind output,
+ * file watchers for shell / plugin / SDK source + Tailwind output,
  * then imports server.ts in-process. Rebuilds broadcast to connected
  * browsers via the in-process broadcastDev() from dev/events.ts — no
  * HTTP round-trip.
@@ -56,8 +56,7 @@ if (DEV_VERBOSE && !process.env.BAKIN_LOG_LEVEL) {
 
 import { spawn as nodeSpawn, type ChildProcess } from 'node:child_process'
 import { existsSync, readFileSync, statSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import chokidar from 'chokidar'
+import { join, relative, resolve, sep } from 'node:path'
 
 import { broadcastDev, type DevEvent, type DevScope } from '../packages/host/src/api/dev/events'
 import { PLUGIN_CLIENT_EXTERNALS } from '../src/core/whiskit/externals'
@@ -65,6 +64,7 @@ import { CORE_PLUGIN_IDS } from '../src/lib/core-plugin-ids'
 import { buildOnePlugin } from './dev-build-one-plugin'
 import { isBenignTailwindLine } from './dev-log-classifier'
 import { registerDevShutdown } from './dev-shutdown'
+import { watchTree } from './dev-watch-tree'
 
 const REPO_ROOT = resolve(import.meta.dir, '..')
 const PLUGINS_DIR = join(REPO_ROOT, 'plugins')
@@ -396,8 +396,14 @@ function readPluginDevWatch(id: string): string[] {
   }
 }
 
-// chokidar v5 dropped native glob support in .watch() — watch directories
-// and filter in the handler. We watch wide, filter narrow.
+// Watch whole folders and filter in the handler. We watch wide, filter narrow.
+
+function watchSource(root: string, onPath: (path: string) => void, recursive = true): void {
+  watchTree(root, onPath, {
+    recursive,
+    onError: (err) => devLog('warn', 'dev', `watching ${root} failed: ${err.message}`),
+  })
+}
 
 // CSS is intentionally excluded — .css edits go through tailwind --watch → CSS
 // watcher → dev:css link-swap (no reload). Including .css here would race the
@@ -405,7 +411,6 @@ function readPluginDevWatch(id: string): string[] {
 const SHELL_SRC_RE = /\.(ts|tsx)$/
 const SDK_SRC_RE = /\.(ts|tsx)$/
 const DEV_CLIENT_RE = /dev-client[\\/]/
-const IGNORED_RE = /(node_modules|[\\/]\.git[\\/]|[\\/]dist[\\/])/
 
 function matchesAny(rel: string, globs: readonly string[]): boolean {
   // Lightweight glob matcher — handles the shapes we emit from
@@ -429,39 +434,33 @@ function matchesAny(rel: string, globs: readonly string[]): boolean {
 
 function startShellWatcher(): void {
   const root = join(REPO_ROOT, 'packages/host/src')
-  const watcher = chokidar.watch(root, { ignoreInitial: true })
-  watcher.on('all', (_event, path) => {
-    if (IGNORED_RE.test(path)) return
+  watchSource(root, (path) => {
     if (DEV_CLIENT_RE.test(path)) return
     if (!SHELL_SRC_RE.test(path)) return
     scheduleRebuild('shell', rebuildShell)
   })
 }
 
-function startPluginWatchers(): void {
-  for (const id of CORE_PLUGINS) {
-    const pluginDir = join(PLUGINS_DIR, id)
-    if (!existsSync(pluginDir)) continue
-    const globs = readPluginDevWatch(id)
-    const watcher = chokidar.watch(pluginDir, { ignoreInitial: true })
-    const scope: Scope = `plugin:${id}`
-    watcher.on('all', (_event, path) => {
-      if (IGNORED_RE.test(path)) return
-      // Reject the server-entry (index.ts at plugin root) — server-side
-      // rebuilds don't hot-reload the running process in v1.
-      const rel = path.slice(pluginDir.length + 1)
-      if (rel === 'index.ts') return
-      if (!matchesAny(rel, globs)) return
-      scheduleRebuild(scope, () => rebuildPlugin(id))
-    })
-  }
+function startPluginWatcher(): void {
+  const globsById = new Map(CORE_PLUGINS
+    .filter((id) => existsSync(join(PLUGINS_DIR, id)))
+    .map((id) => [id, readPluginDevWatch(id)] as const))
+  watchSource(PLUGINS_DIR, (path) => {
+    const [id = '', ...rest] = relative(PLUGINS_DIR, path).split(sep)
+    const globs = globsById.get(id)
+    if (!globs) return
+    // Reject the server-entry (index.ts at plugin root) — server-side
+    // rebuilds don't hot-reload the running process in v1.
+    const rel = rest.join('/')
+    if (rel === 'index.ts') return
+    if (!matchesAny(rel, globs)) return
+    scheduleRebuild(`plugin:${id}`, () => rebuildPlugin(id))
+  })
 }
 
 function startSdkWatcher(): void {
   const root = join(REPO_ROOT, 'packages/sdk/src')
-  const watcher = chokidar.watch(root, { ignoreInitial: true })
-  watcher.on('all', (_event, path) => {
-    if (IGNORED_RE.test(path)) return
+  watchSource(root, (path) => {
     if (!SDK_SRC_RE.test(path)) return
     scheduleRebuild('sdk', rebuildSdk)
   })
@@ -473,17 +472,15 @@ function startCssWatcher(): void {
   const sdkDir = join(REPO_ROOT, 'packages/sdk')
   const cssOutput = join(sdkDir, 'styles.css')
   let lastMtime = existsSync(cssOutput) ? statSync(cssOutput).mtimeMs : 0
-  const watcher = chokidar.watch(sdkDir, { ignoreInitial: true, depth: 0 })
-  watcher.on('all', (event, path) => {
+  watchSource(sdkDir, (path) => {
     if (path !== cssOutput) return
-    if (event !== 'change' && event !== 'add') return
     if (!existsSync(cssOutput)) return
     const m = statSync(cssOutput).mtimeMs
     if (m === lastMtime) return
     lastMtime = m
     broadcast({ type: 'dev:css' })
     devLog('ready', 'css', 'updated')
-  })
+  }, false)
 }
 
 // ---------- Shutdown ----------------------------------------------------
@@ -521,7 +518,7 @@ async function main(): Promise<void> {
 
   startTailwindWatch()
   startShellWatcher()
-  startPluginWatchers()
+  startPluginWatcher()
   startSdkWatcher()
   startCssWatcher()
 

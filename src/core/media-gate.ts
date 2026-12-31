@@ -32,7 +32,12 @@ export interface MediaGateRefusal {
 
 export type MediaGateResult = { allowed: true } | { allowed: false; refusal: MediaGateRefusal }
 
-export async function gateBilledMediaCall(opts: { agent: string; model: string }): Promise<MediaGateResult> {
+export async function gateBilledMediaCall(opts: {
+  agent: string
+  model: string
+  /** How the serving provider is paid for, when the runtime reported it. */
+  lane?: 'metered' | 'subscription'
+}): Promise<MediaGateResult> {
   try {
     const [{ dispatchPaused, budgetGate }, { getContentDir }] = await Promise.all([
       import('./dispatch-turns'),
@@ -45,7 +50,9 @@ export async function gateBilledMediaCall(opts: { agent: string; model: string }
         refusal: { code: 'dispatch_paused', message: 'Dispatch is paused (kill switch) — billed media calls are blocked until it is resumed in Settings.' },
       }
     }
-    const decision = await budgetGate(opts.agent, contentDir, undefined, { model: opts.model, billedMedia: true })
+    const decision = await budgetGate(opts.agent, contentDir, undefined, {
+      model: opts.model, billedMedia: true, ...(opts.lane ? { lane: opts.lane } : {}),
+    })
     if (decision.action !== 'defer') return { allowed: true }
     if (decision.cause === 'budget_policy_unavailable') {
       return {

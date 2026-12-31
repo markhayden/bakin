@@ -65,6 +65,12 @@ Provider support is adapter-based, not raw generic HTTP. Add new providers by
 adding a runtime adapter provider route, or (for the direct shim) a provider
 entry in the shared module plus route tests and generation metadata coverage.
 
+Billing follows what SERVED the image, not the route (`lib/billing.ts`). A
+runtime image provider can declare `billingLane` and `fallbackFor`; the budget
+gate predicts the provider from them, and metering uses the provider and model
+the result names. So an `openai` request that Pi draws with the ChatGPT sign-in
+is plan use (`openai-codex/gpt-image-2`), and the asset still records the route.
+
 ## Reference images, quality, and capability gating (#418 / #379)
 
 - **Reference images** are resolved at the Bakin layer: assetIds → current

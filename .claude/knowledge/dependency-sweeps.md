@@ -59,6 +59,46 @@ cannot move cleanly is deferred with an issue (§3).
 | `@types/ws` ↔ Bun's built-in `ws` | the host imports `ws` but Bun always resolves it to its own implementation (npm subpaths are refused), so there is NO `ws` runtime dependency to bump — only the types. Never add the npm package back expecting it to load; `bufferedAmount`/send callbacks follow Bun's shim (see `plugin-system.md` § Socket Routes) |
 | browser deps ↔ `packages/host/src/api/_embedded-assets-static.ts` | vendor chunk hashes change → regenerate (`build:host` + `build:assets-manifest`) and commit in the same PR |
 
+## 2a. pi upgrade checklist
+
+1. **Read pi's changelog** from the pinned version up, every "Breaking Changes" entry first. Look for provider ids (`openai-codex`, Azure),
+   dropped models, extension loading (`noExtensions`, `additionalExtensionPaths`), tool validation, session format, and MCP.
+2. **Move three versions together** in `packages/adapter-pi/package.json`: `pi-coding-agent` (exact), `pi-ai`, and the exact `undici` in
+   pi-coding-agent's own `package.json`. Then `rm -rf node_modules && bun install`; bumping in place leaves a second pi-ai and fails the
+   one-copy test.
+3. **Run the narrow checks:**
+   ```bash
+   bun run typecheck
+   bun test --parallel=4 --isolate --timeout 15000 tests/adapter-pi tests/integration/pi tests/architecture
+   ```
+   Known traps:
+   - A fixture naming a model the new catalog dropped (`tests/adapter-pi/context-stats.test.ts`). Use a listed one.
+   - The unregistered-OAuth teeth in `compiled-oauth-static.test.ts` match pi's error text. If the wording moved, update it; if that case
+     *succeeds*, the `bun-static-modules.ts` workaround may be obsolete.
+   - `packages/adapter-pi/src/errors.ts` classifies some failures by provider text. If pi reworded one, `errors-*.test.ts` or a pi integration test fails.
+   - A test turn on an unlisted model runs on another model. List it in the test's `models.json`.
+   - `upgrade-guards.test.ts` holds a chat saved by pi 1.0.2. Keep it, and add one from the version being left if the session format moved.
+4. **Build:** `bun run build`, then `git checkout packages/core/src/generated-version.ts`.
+5. **Check it live**, in a worktree, with a throwaway home and your own sign-in:
+   ```bash
+   bun run instance up --mode isolated --runtime pi    # in the pi screen: /login openai-codex, then Ctrl+C
+   PORT=4747 PI_CODING_AGENT_DIR=$PWD/dev/pi-home/agent bun run instance dev --mode isolated --runtime pi
+   ```
+   - Sign in to `openai-codex`, not `openai`: images need it.
+   - Always set `PORT` and use the instance's own address. `instance run`, `shell`, and `status` always talk to 3737, the everyday Bakin.
+     `--mode native` uses the real `~/.bakin`.
+   - Without the dev launcher, run the server directly, with the rig's search engine on 3838 (argv: `scripts/instance/antfly-child.ts`):
+     ```bash
+     PORT=4747 PI_HOME=$PWD/dev/pi-home PI_CODING_AGENT_DIR=$PWD/dev/pi-home/agent \
+       BAKIN_HOME=$PWD/dev/bakin-instances/isolated/home BAKIN_RUNTIME_ADAPTER=pi BAKIN_SEARCH_SERVICE_MODE=child \
+       bun run server.ts serve
+     ```
+   - Try: a two-turn chat; a Bakin tool call; an approved extension's tool; one image; and an agent whose model isn't in the catalog
+     (answered by the default, flagged in Health).
+   - Stop that server, then repeat a chat and a tool call with the compiled app: same variables, `dist/bakin-darwin-arm64 start --foreground`. Both lock
+     the same home, so never run them together.
+6. **Write down what changed** in `pi-adapter.md`, then run the whole gate in §1.
+
 ## 3. Peer-blocked / deferred ledger
 
 | Package | Blocked by | Re-check when |

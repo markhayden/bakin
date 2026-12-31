@@ -147,7 +147,9 @@ export async function listProviderCredentialStatus(): Promise<ProviderCredential
   }
 }
 
-/** Find a Pi model by `provider/modelId` (or bare modelId as fallback).
+/** Find a Pi model by `provider/modelId`, or by its own id when the ref names
+ *  no known provider. Gateways list ids like `openai/gpt-5`, so a model `openai`
+ *  dropped must not resolve to a gateway's copy, on another account.
  *  Sync snapshot read — undefined until the runtime handle has resolved
  *  (turn paths await getModelRegistry() first, so they always see it). */
 export function findPiModel(modelRef: string | undefined) {
@@ -157,10 +159,56 @@ export function findPiModel(modelRef: string | undefined) {
   const { registry } = handle
   const slash = modelRef.indexOf('/')
   if (slash > 0) {
-    const found = registry.find(modelRef.slice(0, slash), modelRef.slice(slash + 1))
+    const providerId = modelRef.slice(0, slash)
+    const found = registry.find(providerId, modelRef.slice(slash + 1))
     if (found) return found
+    if (registry.getAll().some((m) => String(m.provider) === providerId)) return undefined
   }
   return registry.getAll().find((m) => m.id === modelRef)
+}
+
+type PiModel = NonNullable<ReturnType<typeof findPiModel>>
+
+/** What a turn will run, and why it isn't what was asked for. */
+export interface ModelChoice {
+  /** The model named for the turn; undefined when nothing names one. */
+  ref: string | undefined
+  /** The model to hand pi; undefined lets pi pick. */
+  model: PiModel | undefined
+  /** True when `ref` is not in the catalog, so something else runs. */
+  substituted: boolean
+}
+
+/** The routing default, or undefined when unset or settings.json is unreadable. */
+function routingDefaultRef(): string | undefined {
+  try {
+    return readRoutingDefaultModel() || undefined
+  } catch {
+    // An unreadable settings file must not take down a turn that may not
+    // even need the default; the config surfaces report it.
+    return undefined
+  }
+}
+
+/**
+ * THE model rule for a turn: the per-turn model, else the agent's, else the
+ * routing default. When that one is not in the catalog, the routing default
+ * stands in if it can run here, else pi picks.
+ *
+ * Listed but signed out is NOT missing: it is returned as chosen, so the turn
+ * fails with the sign-in error instead of quietly moving to another provider.
+ */
+export async function chooseModel(turnModel: string | undefined, agentModel: string | undefined): Promise<ModelChoice> {
+  const { registry } = await getModelRegistry()
+  // The snapshot can predate a catalog or sign-in change made outside Bakin.
+  await registry.refresh({ allowNetwork: false })
+  const fallbackRef = routingDefaultRef()
+  const ref = turnModel || agentModel || fallbackRef
+  if (!ref) return { ref: undefined, model: undefined, substituted: false }
+  const listed = findPiModel(ref)
+  if (listed) return { ref, model: listed, substituted: false }
+  const fallback = findPiModel(fallbackRef)
+  return { ref, model: fallback && registry.hasConfiguredAuth(fallback) ? fallback : undefined, substituted: true }
 }
 
 export function createModelsSurface(): AgentRuntimeAdapter['models'] {
@@ -192,9 +240,9 @@ export function createModelsSurface(): AgentRuntimeAdapter['models'] {
 
     /**
      * The catalog id a turn would RUN `ref` as — the SAME `findPiModel`
-     * rule the turn path applies (exact `provider/id`, else the first
-     * registry model whose bare id matches), qualified back to Bakin's
-     * `provider/id` form. Null when no turn could resolve it.
+     * rule the turn path applies (exact `provider/id`; a ref that names no
+     * known provider matches the first registry model with that id),
+     * qualified back to Bakin's `provider/id` form. Null when no turn could resolve it.
      */
     async resolveId(ref: string): Promise<string | null> {
       const { registry } = await getModelRegistry()
@@ -286,13 +334,14 @@ export function createModelsSurface(): AgentRuntimeAdapter['models'] {
 }
 
 /**
- * Input-modality capabilities for an agent's effective model. Conservative:
- * unknown agent or unresolvable model reports all-false; Pi models never
- * declare audio input.
+ * Input-modality capabilities for the model an agent's next turn would run.
+ * When pi would pick, the first available model is a best guess (pi may
+ * resume a thread's earlier model); a wrong guess is refused at the turn,
+ * never a dropped image. Pi models never declare audio input.
  */
-export async function capabilitiesForModel(modelRef: string | undefined): Promise<RuntimeCapabilities> {
+export async function capabilitiesForAgentModel(agentModel: string | undefined): Promise<RuntimeCapabilities> {
   const { registry } = await getModelRegistry()
-  const model = findPiModel(modelRef) ?? registry.getAvailable()[0]
+  const model = (await chooseModel(undefined, agentModel)).model ?? registry.getAvailable()[0]
   if (!model) return { imageInput: false, audioInput: false }
   return { imageInput: model.input.includes('image'), audioInput: false }
 }

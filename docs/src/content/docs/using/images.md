@@ -59,6 +59,12 @@ Use `provider/model` routes for runtime-specific providers, such as
 `openrouter/google/gemini-3.1-flash-image-preview`. Use unqualified model ids
 only for the built-in OpenAI and Google routes.
 
+On Pi, a ChatGPT sign-in (`/login openai-codex`) makes images without an API key.
+They use your ChatGPT plan, so they don't count toward a dollar limit. They are
+always made with `gpt-image-2`, even when an agent asks for another OpenAI image
+model. With an OpenAI key set, requests for `openai` use the key and are billed in
+dollars.
+
 ## Tools
 
 <!-- docs:exec-tools images -->

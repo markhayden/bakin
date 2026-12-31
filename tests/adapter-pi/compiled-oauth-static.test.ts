@@ -1,7 +1,7 @@
 /**
  * Compiled-binary OAuth regression: pi-ai loads its OAuth flow modules via
  * bundler-opaque dynamic imports, which fail inside `bun build --compile`
- * binaries ("Cannot find module './openai-codex.js' from '/$bunfs/root/…'")
+ * binaries ("Cannot find module '…/openai-codex.ts'")
  * — on rc.30 this killed EVERY Pi turn on a compiled install. The fix is
  * the adapter's static registration (src/bun-static-modules.ts, mirroring
  * the SDK's own dist/bun/runtime-setup.js).
@@ -65,7 +65,8 @@ describe('compiled-binary pi OAuth (bun-static-modules)', () => {
   it('TEETH: still fails without the registration — if this passes, the workaround is obsolete', async () => {
     const output = await compileAndRun('entry-unregistered.ts', 'bin-unregistered')
     expect(output).toContain('FAILED:')
-    expect(output).toContain("Cannot find module './openai-codex.js'")
+    // The path and extension in this message vary by SDK build; the missing module does not.
+    expect(output).toMatch(/Cannot find module '[^']*\/openai-codex\.[jt]s'/)
   }, 30_000)
 
   it('the adapter entry wires the registration as a side-effect import', () => {

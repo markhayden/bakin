@@ -7,10 +7,11 @@ import { translateAgentPath } from '@bakin/core/agent-path-map'
 import { getHookRegistry } from '@bakin/core/hooks/hook-registry-singleton'
 import { loadSharp } from '@bakin/core/media/sharp-loader'
 import type { ExecToolResult, PluginContext } from '@bakin/core/plugin-types'
-import type { RuntimeImageGenerationResult } from '@bakin/core/adapters/runtime'
+import type { RuntimeImageGenerationResult, RuntimeImageProvider } from '@bakin/core/adapters/runtime'
 import { RUNTIME_MEDIA_URI_SCHEME } from '@bakin/core/adapters/runtime'
 import type { ImageProviderId, ImageProviderReadiness } from '../types'
-import { effectiveImageSettings, getImageProvider, providerReadiness } from './providers'
+import { expectedImageBilling, servedImageBilling, type ImageBilling } from './billing'
+import { effectiveImageSettings, fetchRuntimeImageProviders, getImageProvider, providerReadiness } from './providers'
 import { resolveImageRoute } from './routing'
 import { getImageProfile } from './platform-profiles'
 import { runBilledImageCall, type ImageCallKey } from './idempotency'
@@ -191,6 +192,9 @@ interface PreparedImageRequest {
   prompt: string
   dims: { surface: string; width: number; height: number }
   route: { provider: ImageProviderId; model: string }
+  runtimeProviders: RuntimeImageProvider[]
+  /** Who the budget gate expects to bill; the result decides who is billed. */
+  billing: ImageBilling
   quality: 'draft' | 'standard' | 'premium'
   references: ResolvedReferences
   /** Brand conditioning (#419) — recorded in generation provenance + the dedupe key. */
@@ -382,7 +386,8 @@ async function prepareImageRequest(ctx: PluginContext, params: ImagesGeneratePar
     return { error: 'Image generation is unavailable on this runtime — no native image path is authenticated and no Bakin provider key is configured.' }
   }
 
-  const readiness = await providerReadiness(ctx)
+  const runtimeProviders = await fetchRuntimeImageProviders(ctx)
+  const readiness = await providerReadiness(ctx, runtimeProviders)
   const route = resolveImageRoute(readiness, settings, { provider: params.provider, model: params.model })
   if (!route) return { error: 'No image provider route available' }
 
@@ -395,7 +400,7 @@ async function prepareImageRequest(ctx: PluginContext, params: ImagesGeneratePar
   const references = await resolveReferences(ctx, params, agent, route, readyProvider, { dropOnUnsupported: referencesAreBrandDefaults })
   if ('error' in references) return references
 
-  return { prompt, dims, route, quality: params.quality ?? settings.quality, references, ...(brand ? { brand } : {}) }
+  return { prompt, dims, route, runtimeProviders, billing: expectedImageBilling(runtimeProviders, route, readyProvider?.configured === true), quality: params.quality ?? settings.quality, references, ...(brand ? { brand } : {}) }
 }
 
 /**
@@ -458,7 +463,7 @@ async function persistImageResult(
   await meterImageTurn({
     agent,
     activityClass: 'user',
-    model: `${req.route.provider}/${req.route.model}`,
+    ...servedImageBilling(req.runtimeProviders, req.route, result),
     count: result.images.length,
     taskId: params.taskId ?? null,
   })
@@ -627,7 +632,7 @@ export async function generateImage(ctx: PluginContext, params: ImagesGeneratePa
     // already-billed identical call dedupes into the cached/in-flight result
     // first and always receives what was paid for. Refusals are ok:false and
     // never cached.
-    const generateGate = await gateBilledMediaCall({ agent, model: `${req.route.provider}/${req.route.model}` })
+    const generateGate = await gateBilledMediaCall({ agent, ...req.billing })
     if (!generateGate.allowed) return { ok: false, error: generateGate.refusal.message, budget: generateGate.refusal }
     try {
       const result = await runGenerate({
@@ -680,7 +685,7 @@ export async function editImage(ctx: PluginContext, params: ImagesEditParams, ag
   }
   return runBilledImageCall(key, async () => {
     // Same gate placement as generate — only when we would actually bill.
-    const editGate = await gateBilledMediaCall({ agent, model: `${req.route.provider}/${req.route.model}` })
+    const editGate = await gateBilledMediaCall({ agent, ...req.billing })
     if (!editGate.allowed) return { ok: false, error: editGate.refusal.message, budget: editGate.refusal }
     try {
       // The base (current version) stays first; extra references append after it.

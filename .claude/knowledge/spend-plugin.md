@@ -23,7 +23,7 @@ The 14th core plugin (`plugins/spend/`, initiative #907 / spec `.claude/specs/mo
 - `spend.updateBudgetPolicy` (rpc, narrow) — only `acceptUnattributedBefore` (the doctor's accept-unattributed-history repair); full edits are `PUT /limits`.
 - `spend.resolveBilling` (rpc) — provider + lane (+ `laneSource` override|detected|default) for an agent/model; `prospective:false` = historical attribution, never substitutes today's model.
 - `spend.listBillingOverrides` (rpc) — the operator's `billing.overrides` list, so the models plan resolves lanes with the same precedence (provider-level entries). The two PURE lane rules (`detectLanesFromCredentials`, `resolveLaneFor`) are core-owned in `@bakin/core/llm/billing-lane` — `billing.ts` re-exports them and adds the per-agent detection cache + `resolveBilling`.
-- `spend.priceTurn` / `spend.priceImage` (rpc) — estimated micro-dollars from catalog pricing; `null` when unpriced or subscription lane (tokens are that lane's unit; a subscription CHAT auth never suppresses billed IMAGE dollars).
+- `spend.priceTurn` / `spend.priceImage` (rpc) — estimated micro-dollars from catalog pricing; `null` when unpriced or subscription lane (tokens are that lane's unit; a subscription CHAT auth never suppresses billed IMAGE dollars). An image follows the provider that SERVED it: callers pass the `lane` the runtime declares for it (`RuntimeImageProvider.billingLane`; Pi's `openai-codex` = subscription), operator overrides still win. The media gate predicts that provider with `fallbackFor` (`plugins/images/lib/billing.ts`).
 
 ## Routes (`/api/plugins/spend/…`, `plugins/spend/lib/routes.ts`)
 

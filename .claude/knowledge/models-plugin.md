@@ -122,10 +122,11 @@ plan's revision.
 - **Id resolution is the RUNTIME's.** The report is keyed by the id as
   asked; an `extraIds` entry the catalog does not list verbatim is judged by
   the row the adapter's own `models.resolveId?(ref)` returns (Pi: the SAME
-  `findPiModel` rule its turn path uses — exact `provider/id`, else the
-  first registry model with that bare id; an ambiguous bare id is therefore
-  the runtime's call, and `wrongprovider/real-id` never resolves by bare
-  name) and carries `resolvedTo`. A runtime without the member (OpenClaw,
+  `findPiModel` rule its turn path uses — exact `provider/id`; a ref
+  whose prefix is no known provider matches the first registry model with that
+  id, so an ambiguous bare id is the runtime's call; `wrongprovider/real-id`
+  never resolves by bare name, and `openai/x` never resolves to a gateway's
+  own `openai/x`) and carries `resolvedTo`. A runtime without the member (OpenClaw,
   the mock) runs exactly what its catalog lists, so a non-verbatim id is
   `not_in_catalog` there. `resolveCatalogId(runtime, id)` is the ONE
   feature-detecting helper (engine + dispatch gate); `mapModelToCatalog`

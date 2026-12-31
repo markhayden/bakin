@@ -184,6 +184,14 @@ describe('spend.* hooks', () => {
     }
   })
 
+  it('bills an image to the lane the runtime reported for the provider that served it, unless an override says otherwise', async () => {
+    expect(await handler('spend.priceImage')({ model: 'black-forest-labs/flux-pro', count: 1, lane: 'subscription' }))
+      .toMatchObject({ provider: 'black-forest-labs', lane: 'subscription', costUsdMicros: null })
+    expect(await handler('spend.resolveBilling')({ model: 'openai-codex/gpt-image-2', lane: 'subscription' }))
+      .toMatchObject({ provider: 'openai-codex', lane: 'subscription', laneSource: 'detected' })
+    expect(await handler('spend.priceImage')({ model: 'black-forest-labs/flux-pro', count: 1, lane: 'nonsense' })).toMatchObject({ lane: 'metered' })
+  })
+
   it('updateBudgetPolicy accepts only a past-or-today day key and keeps the rules intact', async () => {
     expect(await handler('spend.updateBudgetPolicy')({ acceptUnattributedBefore: '2999-01-01' })).toMatchObject({ ok: false })
     expect(await handler('spend.updateBudgetPolicy')({ acceptUnattributedBefore: '2026-01-01' })).toEqual({ ok: true })

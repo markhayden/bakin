@@ -51,6 +51,7 @@ export function toRuntimeError(err: unknown, ctx: PiErrorContext = {}): RuntimeE
   const message = describe(err)
   const status = statusOf(err)
   const code = codeOf(err)
+  const attribution = ctx.model ? { providerInfo: { model: ctx.model } } : {}
 
   if (ctx.aborted || (err instanceof Error && err.name === 'AbortError') || /\baborted\b/i.test(message)) {
     return new RuntimeError(`Pi turn aborted${ctx.sessionId ? ` (session ${ctx.sessionId})` : ''}`, {
@@ -96,17 +97,17 @@ export function toRuntimeError(err: unknown, ctx: PiErrorContext = {}): RuntimeE
   }
 
   if (status === 408 || code === 'ETIMEDOUT' || /\btimed?\s?out\b|ETIMEDOUT/i.test(message)) {
-    return new RuntimeError(`Pi turn timeout: ${message}`, { kind: 'timeout', cause: err })
+    return new RuntimeError(`Pi turn timeout: ${message}`, { kind: 'timeout', cause: err, ...attribution })
   }
 
   if (
     code === 'ECONNREFUSED' || code === 'ECONNRESET' || code === 'ENOTFOUND' || code === 'EAI_AGAIN' || code === 'EPIPE'
     || /fetch failed|network|socket hang up|connection (?:refused|reset|closed)|ECONNREFUSED|ECONNRESET/i.test(message)
   ) {
-    return new RuntimeError(`Pi transport failure: ${message}`, { kind: 'transport', cause: err })
+    return new RuntimeError(`Pi transport failure: ${message}`, { kind: 'transport', cause: err, ...attribution })
   }
 
-  return new RuntimeError(`Pi runtime failure: ${message}`, { kind: 'runtime_failed', cause: err })
+  return new RuntimeError(`Pi runtime failure: ${message}`, { kind: 'runtime_failed', cause: err, ...attribution })
 }
 
 const SALVAGE_CAP_BYTES = 16_384
@@ -121,6 +122,7 @@ const SALVAGE_CAP_BYTES = 16_384
  */
 export function buildStreamDeathError(input: {
   sessionId?: string
+  model?: string
   partialText: string
   lastToolCall?: string
   cause?: unknown
@@ -138,5 +140,8 @@ export function buildStreamDeathError(input: {
     salvagedText: input.partialText.slice(0, SALVAGE_CAP_BYTES) || undefined,
     detail: input.detail ?? 'Pi assistant stream errored before the turn completed',
   }
-  return new RuntimeTurnError(diagnosis, { cause: input.cause })
+  return new RuntimeTurnError(diagnosis, {
+    cause: input.cause,
+    ...(input.model ? { providerInfo: { model: input.model } } : {}),
+  })
 }

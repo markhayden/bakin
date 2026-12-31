@@ -50,7 +50,7 @@ scripts/dev.ts (process.env.BAKIN_DEV = '1', BAKIN_DEV_HOTRELOAD = '1')
     ├── Initial prestart build (css, vendors, plugins, host-shell)
     ├── Bun.build(dev-client.ts → public/__bakin-dev/client.js)
     ├── Spawn bun node_modules/.bin/tailwindcss --watch=always   (child process)
-    ├── chokidar watchers:
+    ├── file watchers (one recursive watch per folder):
     │     • packages/host/src/**         → rebuild shell → dev:reload
     │     • plugins/<id>/<devWatch>       → rebuildOnePlugin(id) → dev:hot-swap
     │     • packages/sdk/src/**           → rebuild vendors → dev:reload
@@ -266,7 +266,7 @@ Acceptance criterion from the plan: heap growth < 100 MB after 100 swaps. If a p
 
 ## Isolation from the content watcher
 
-Two chokidar instances, zero overlap:
+Two separate watchers, zero overlap:
 
 - **Content watcher** (`src/core/watcher.ts`): roots at `getContentDir()` — an absolute path under `~/.bakin/`.
 - **Dev watcher** (`scripts/dev.ts`): roots relative to `process.cwd()` — the repo tree (`packages/host/src`, `plugins/`, etc.).
@@ -335,7 +335,7 @@ Bun implements `node:child_process.spawn` API-compatibly; the helper uses it rat
 
 To wire a new source tree into the watch/rebuild/broadcast cycle:
 
-1. Add a new `startXxxWatcher()` in `scripts/dev.ts` — follow the pattern of `startShellWatcher()`: chokidar on the directory, extension/path filter in the handler, schedule via `scheduleRebuild`.
+1. Add a new `startXxxWatcher()` in `scripts/dev.ts` — follow the pattern of `startShellWatcher()`: `watchSource()` on the directory, extension/path filter in the handler, schedule via `scheduleRebuild`.
 2. Add a new scope string to the `DevScope` union in `packages/host/src/api/dev/events.ts`.
 3. Add a handler arm to the dev client's `switch (event.type)`.
 4. Broadcast `dev:building` on start and either `dev:reload` / `dev:hot-swap` on success or `dev:error` on failure. Use `emitSuccess()` / `emitError()` to get dev:recover emission on success-after-error.
@@ -388,7 +388,8 @@ All 10 core plugins were audited clean as of commit 8 of the HMR rollout.
 ## Troubleshooting
 
 **Save didn't trigger a rebuild.**
-Check `/tmp/bakin-dev.log` (or wherever you're capturing stdout) for `[dev]` lines. Silent = chokidar didn't see the event. Possible causes:
+Check `/tmp/bakin-dev.log` (or wherever you're capturing stdout) for `[dev]` lines. Silent = the watcher didn't see the event. Possible causes:
+- macOS's file-event service (`fseventsd`) is busy: events arrive seconds late. Check its CPU; restarting the Mac may clear it.
 - File is outside every watcher's root (e.g., `src/core/**` is intentionally not watched).
 - Plugin source is outside the plugin's `devWatch` globs. Check `bakin-plugin.json` and the defaults in `src/core/plugin-host/hot-reload-coordinator.ts`.
 - `node_modules`/`.git`/`dist` — ignored on purpose.

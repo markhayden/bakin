@@ -6,6 +6,16 @@ Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), with Ba
 
 ## [Unreleased]
 
+### Changed
+- **Pi SDK 1.12.0.** Newer models, including `gpt-6.3-astra` and `claude-opus-5-6`, and fewer rejected tool calls: a single value sent where a tool expects a list now becomes a list. Some models are retired, among them `openai-codex/gpt-5.5`, `anthropic/claude-sonnet-4-5` and `openai/gpt-5`.
+- **A chat whose model is gone runs on your default model**, or on one Pi picks when the default can't run. Tasks still wait on the board, and Health still flags the setting.
+
+### Fixed
+- **A model its provider dropped no longer runs through another provider's copy.** OpenRouter and Vercel list ids like `openai/gpt-5`, so such an agent could have run on that account instead.
+- **Images made with a ChatGPT sign-in count as plan use.** They were recorded as metered OpenAI spend, and a dollar limit could block them.
+- **Pi extensions hear a session start and end.** An approved extension that set itself up in `session_start` did nothing.
+- **`bun run dev` starts in seconds on a Mac whose file-event service is busy.** It could take minutes.
+
 ## [0.0.1-rc.49] - 2026-11-14
 
 Bakin now opens on Home: a first run that introduces your agent, a tour of the place, and a page that keeps up with your work.

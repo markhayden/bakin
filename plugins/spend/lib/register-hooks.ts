@@ -9,7 +9,7 @@ import type { PluginContext } from '@bakin/core/plugin-types'
 import { getKnownModel, computeCostUsdMicros, computeImageCostUsdMicros } from '@bakin/core/llm/model-catalog'
 import { normalizeModelId } from '@bakin/core/llm/model-id'
 import { toLocalDayKey } from '@bakin/core/usage-history/store'
-import { resolveBilling } from './billing'
+import { laneFrom, resolveBilling } from './billing'
 import { readLimits, readOverrides, withSpendPolicyWrite } from './settings'
 
 async function effectiveModelFor(ctx: PluginContext, agentId: string): Promise<string | null> {
@@ -99,9 +99,10 @@ export function registerSpendHooks(ctx: PluginContext): void {
     const imagePerUsd = model ? getKnownModel(model)?.imagePerUsd : undefined
     // Image generation bills through PROVIDER credentials — the AGENT's
     // chat auth lane must never suppress a billed image's dollars. Lane
-    // resolves from provider-level overrides only (no agentId → detection
-    // skipped); default metered.
-    const billing = await resolveBilling(ctx, { model })
+    // resolves from provider-level overrides, then what the runtime reported
+    // for the provider that served it (no agentId → detection skipped);
+    // default metered.
+    const billing = await resolveBilling(ctx, { model, lane: laneFrom(data.lane) })
     return {
       model: model ?? null,
       provider: billing.provider,
@@ -134,7 +135,7 @@ export function registerSpendHooks(ctx: PluginContext): void {
     // costs runtime round-trips on the budget hot path.
     const prospective = data.prospective !== false
     if (!model && agentId && prospective) model = (await effectiveModelFor(ctx, agentId)) ?? undefined
-    const billing = await resolveBilling(ctx, { agentId, model })
+    const billing = await resolveBilling(ctx, { agentId, model, lane: laneFrom(data.lane) })
     return { ...billing, model: model ?? null }
   }, {
     label: 'Resolve billing.',
