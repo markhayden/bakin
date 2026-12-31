@@ -159,9 +159,9 @@ export function findPiModel(modelRef: string | undefined) {
   const { registry } = handle
   const slash = modelRef.indexOf('/')
   if (slash > 0) {
-    const found = registry.find(modelRef.slice(0, slash), modelRef.slice(slash + 1))
-    if (found) return found
     const providerId = modelRef.slice(0, slash)
+    const found = registry.find(providerId, modelRef.slice(slash + 1))
+    if (found) return found
     if (registry.getAll().some((m) => String(m.provider) === providerId)) return undefined
   }
   return registry.getAll().find((m) => m.id === modelRef)
@@ -241,8 +241,8 @@ export function createModelsSurface(): AgentRuntimeAdapter['models'] {
     /**
      * The catalog id a turn would RUN `ref` as — the SAME `findPiModel`
      * rule the turn path applies (exact `provider/id`; a ref that names no
-     * known provider matches the first registry model with that id), qualified back to Bakin's
-     * `provider/id` form. Null when no turn could resolve it.
+     * known provider matches the first registry model with that id),
+     * qualified back to Bakin's `provider/id` form. Null when no turn could resolve it.
      */
     async resolveId(ref: string): Promise<string | null> {
       const { registry } = await getModelRegistry()

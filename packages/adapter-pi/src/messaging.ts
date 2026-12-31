@@ -230,9 +230,14 @@ function requireAgent(agentId: string): PiAgentRecord {
   return record
 }
 
-/** The model the session actually runs, as `provider/id`. */
+/** A pi model as `provider/id`. */
+function refOf(model: AgentSession['model']): string | undefined {
+  return model && qualifiedModelId(String(model.provider), model.id)
+}
+
+/** The model the session actually runs. */
 function ranModel(session: AgentSession): string | undefined {
-  return session.model ? qualifiedModelId(String(session.model.provider), session.model.id) : undefined
+  return refOf(session.model)
 }
 
 /** The model an error is attributed to: what ran when substituted, else the model as it was named. */
@@ -404,7 +409,7 @@ async function openTurnSession(args: MessageArgs, deps: PiMessagingDeps): Promis
   }
 
   const start = await startExtensions(session, deps.getLogger?.(), { signal: args.signal })
-  const chosen = choice.model && qualifiedModelId(String(choice.model.provider), choice.model.id)
+  const chosen = refOf(choice.model)
 
   return {
     session,
@@ -635,9 +640,10 @@ export function createMessagingSurface(deps: PiMessagingDeps): AgentRuntimeAdapt
     fn: (handle: TurnHandle, observer: TurnObserver) => Promise<T>,
   ): Promise<T> {
     return withThreadLock(args.agentId, args.threadId, async () => {
-      if (args.signal?.aborted) {
-        throw new RuntimeError('Pi turn aborted before start', { kind: 'aborted' })
+      const stopIfCancelled = () => {
+        if (args.signal?.aborted) throw new RuntimeError('Pi turn aborted before start', { kind: 'aborted' })
       }
+      stopIfCancelled()
       const handle = await openTurnSession(args, deps)
       const observer = new TurnObserver()
       const unsubscribe = handle.session.subscribe(observer.onEvent)
@@ -647,7 +653,7 @@ export function createMessagingSurface(deps: PiMessagingDeps): AgentRuntimeAdapt
       args.signal?.addEventListener('abort', onAbort, { once: true })
       try {
         // A cancel while the session was opening fired before the listener existed.
-        if (args.signal?.aborted) throw new RuntimeError('Pi turn aborted before start', { kind: 'aborted' })
+        stopIfCancelled()
         return await fn(handle, observer)
       } finally {
         args.signal?.removeEventListener('abort', onAbort)

@@ -15,14 +15,11 @@ export const EXTENSION_EVENT_LIMIT_MS = 10_000
 type EventEnd = 'finished' | 'late' | 'cancelled'
 
 async function bounded(event: string, work: Promise<unknown>, logger: AdapterLogger | undefined, limitMs: number, signal?: AbortSignal): Promise<EventEnd> {
-  let timer: ReturnType<typeof setTimeout> | undefined
-  let onAbort: (() => void) | undefined
-  const stop = new Promise<EventEnd>((resolve) => {
-    timer = setTimeout(() => resolve('late'), limitMs)
-    onAbort = () => resolve('cancelled')
-    if (signal?.aborted) onAbort()
-    signal?.addEventListener('abort', onAbort, { once: true })
-  })
+  const { promise: stop, resolve: stopWaiting } = Promise.withResolvers<EventEnd>()
+  const timer = setTimeout(() => stopWaiting('late'), limitMs)
+  const onAbort = () => stopWaiting('cancelled')
+  if (signal?.aborted) onAbort()
+  signal?.addEventListener('abort', onAbort, { once: true })
   try {
     const end = await Promise.race([work.then((): EventEnd => 'finished'), stop])
     if (end === 'late') {
@@ -34,7 +31,7 @@ async function bounded(event: string, work: Promise<unknown>, logger: AdapterLog
     return 'finished'
   } finally {
     clearTimeout(timer)
-    if (onAbort) signal?.removeEventListener('abort', onAbort)
+    signal?.removeEventListener('abort', onAbort)
   }
 }
 
