@@ -30,7 +30,8 @@ mock.module('../../../src/core/logger', () => ({
 import { createPiRuntimeAdapter } from '../../../packages/adapter-pi/src/index'
 import { resetPiHome } from '../../../packages/adapter-pi/src/home'
 import { resetModelRegistry } from '../../../packages/adapter-pi/src/models'
-import { endExtensions, startExtensions } from '../../../packages/adapter-pi/src/extension-lifecycle'
+import { waitUntil } from '../../helpers/wait'
+import { EXTENSION_EVENT_LIMIT_MS, endExtensions, startExtensions } from '../../../packages/adapter-pi/src/extension-lifecycle'
 import { startFakeProvider, type FakeProvider, type FakeTurnScript } from './fake-provider'
 
 const allowEntry = (p: string) => ({ path: realpathSync(p), sha256: createHash('sha256').update(readFileSync(p)).digest('hex') })
@@ -77,7 +78,7 @@ function seedProvider(scripts: FakeTurnScript[]): FakeProvider {
   provider = startFakeProvider(scripts)
   writeFileSync(join(testDir, 'pi', 'agent', 'models.json'), JSON.stringify({
     providers: {
-      fakeai: { name: 'F', baseUrl: provider.url, api: 'openai-completions', models: [{ id: 'fake-model', name: 'FM', input: ['text'], reasoning: false, contextWindow: 100000, maxTokens: 8000, cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } }] },
+      fakeai: { name: 'F', baseUrl: provider.url, api: 'openai-completions', models: ['fake-model', 'other-model'].map((id) => ({ id, name: id, input: ['text'], reasoning: false, contextWindow: 100000, maxTokens: 8000, cost: { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 } })) },
     },
   }))
   resetModelRegistry()
@@ -247,9 +248,54 @@ export default function (pi) {
         bindExtensions: never,
         extensionRunner: { hasHandlers: () => true, emit: never },
       } as unknown as Parameters<typeof startExtensions>[0]
-      await startExtensions(session, logger, 5)
-      await endExtensions(session, logger, 5)
+      await startExtensions(session, logger, { limitMs: 5 })
+      await endExtensions(session, logger, { limitMs: 5 })
       expect(warnings).toHaveLength(2)
+    })
+
+    test('cancelling a turn stops the wait for an extension that is stuck starting', async () => {
+      const adapter = await approve(`
+import { appendFileSync } from 'fs'
+export default function (pi) {
+  pi.on('session_start', () => { appendFileSync(${JSON.stringify(log)}, 'stuck\\n'); return new Promise(() => {}) })
+  pi.on('session_shutdown', () => {})
+}
+`)
+      const fake = seedProvider([{ steps: [{ text: 'never sent' }] }, { steps: [{ text: 'never sent' }] }])
+      const controller = new AbortController()
+      const turn = adapter.messaging.send({ agentId: 'main', content: 'x', signal: controller.signal }).catch((err: unknown) => err)
+      await waitUntil(() => events().includes('stuck'), { label: 'the extension to start' })
+      controller.abort()
+      expect(await turn).toMatchObject({ kind: 'aborted' })
+      expect(fake.requests).toEqual([])
+    }, EXTENSION_EVENT_LIMIT_MS / 2)
+
+    test('an extension that starts late still hears its start before its end', async () => {
+      const heard: string[] = []
+      const started = Promise.withResolvers<void>()
+      const session = {
+        bindExtensions: () => started.promise.then(() => { heard.push('start') }),
+        extensionRunner: { hasHandlers: () => true, emit: async () => { heard.push('end') } },
+      } as unknown as Parameters<typeof startExtensions>[0]
+      const start = await startExtensions(session, undefined, { limitMs: 5 })
+      const ended = endExtensions(session, undefined, { start })
+      started.resolve()
+      await ended
+      expect(heard).toEqual(['start', 'end'])
+    })
+
+    test.each(['send', 'stream'])('a turn an extension moved to another model says so (%s)', async (via) => {
+      const adapter = await approve(`
+export default function (pi) {
+  pi.on('session_start', async (_event, ctx) => { await pi.setModel(ctx.modelRegistry.find('fakeai', 'other-model')) })
+}
+`)
+      const fake = seedProvider([{ steps: [{ text: 'ok' }] }])
+      let data: unknown
+      if (via === 'send') data = (await adapter.messaging.send({ agentId: 'main', content: 'x' })).metadata
+      else for await (const chunk of adapter.messaging.stream({ agentId: 'main', content: 'x' })) if (chunk.type === 'done') data = chunk.data
+      expect(fake.requests[0]).toMatchObject({ model: 'other-model' })
+      expect(data).toMatchObject({ modelOverrideDenied: { requested: 'fakeai/fake-model' } })
     })
   })
 

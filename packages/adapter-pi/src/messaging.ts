@@ -217,7 +217,8 @@ export interface PiMessagingDeps {
 interface TurnHandle {
   session: AgentSession
   record: PiAgentRecord
-  choice: ModelChoice
+  /** Read it late: an extension can move the session to another model. */
+  readonly choice: ModelChoice
   dispose: () => Promise<void>
 }
 
@@ -402,19 +403,27 @@ async function openTurnSession(args: MessageArgs, deps: PiMessagingDeps): Promis
     })
   }
 
-  await startExtensions(session, deps.getLogger?.())
+  const start = await startExtensions(session, deps.getLogger?.(), { signal: args.signal })
+  const chosen = choice.model && qualifiedModelId(String(choice.model.provider), choice.model.id)
 
   return {
     session,
     record,
-    choice,
+    get choice() {
+      return chosen && ranModel(session) !== chosen ? { ...choice, substituted: true } : choice
+    },
     dispose: async () => {
-      await endExtensions(session, deps.getLogger?.())
-      try {
-        session.dispose()
-      } catch (err) {
-        deps.getLogger?.()?.warn('adapter-pi: session dispose failed', { error: String(err) })
+      const close = async () => {
+        try {
+          await endExtensions(session, deps.getLogger?.(), { start })
+          session.dispose()
+        } catch (err) {
+          deps.getLogger?.()?.warn('adapter-pi: session dispose failed', { error: String(err) })
+        }
       }
+      // An extension stuck starting has already cost this turn its limit; it closes in the background.
+      const closed = close()
+      if (!start.unfinished) await closed
     },
   }
 }
@@ -672,7 +681,7 @@ export function createMessagingSurface(deps: PiMessagingDeps): AgentRuntimeAdapt
       })
       try {
         const result: MessageResult = await runTurn(args, async (handle, observer) => {
-          const { session, record, choice } = handle
+          const { session, record } = handle
           const before = session.getSessionStats()
           const observeToolActivity = createToolActivityObserver(args, deps, lifecycle.turnId)
           const unsubscribeTap = args.onActivity || observeToolActivity
@@ -699,7 +708,7 @@ export function createMessagingSurface(deps: PiMessagingDeps): AgentRuntimeAdapt
             id: randomUUID(),
             content: session.getLastAssistantText() ?? observer.text,
             usage: usageDelta(before, after, handle),
-            metadata: { sessionId: session.sessionId, ...substitution(choice) },
+            metadata: { sessionId: session.sessionId, ...substitution(handle.choice) },
           }
         })
         if (deps.getTurnActivity?.()) {
@@ -741,9 +750,9 @@ export function createMessagingSurface(deps: PiMessagingDeps): AgentRuntimeAdapt
         operation: 'stream',
       })
       let streamUsage: MessageUsage | undefined
-      let streamChoice: ModelChoice | undefined
+      let streamHandle: TurnHandle | undefined
       const pushDone = () => {
-        const data = substitution(streamChoice)
+        const data = substitution(streamHandle?.choice)
         push({
           type: 'done',
           ...(streamUsage ? { usage: streamUsage } : {}),
@@ -752,7 +761,7 @@ export function createMessagingSurface(deps: PiMessagingDeps): AgentRuntimeAdapt
       }
       const turn = runTurn(args, async (handle, observer) => {
         const { session, record } = handle
-        streamChoice = handle.choice
+        streamHandle = handle
         const chunkState = { announcedThinking: false }
         const before = session.getSessionStats()
         const observeToolActivity = createToolActivityObserver(args, deps, lifecycle.turnId)

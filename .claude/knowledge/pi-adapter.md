@@ -42,7 +42,8 @@ Impact on plugins and MCP, and what was only read in the changelog: `.claude/spe
   `tests/integration/pi/upgrade-guards.test.ts` pins it against a control that does start one.
 - **An SDK host sends `session_start` and `session_shutdown` itself.** `extension-lifecycle.ts` does, around every turn (a session is per turn):
   `session.bindExtensions({ mode: 'print' })` after the session opens, `extensionRunner.emit(...)` before it is disposed, failed and cancelled
-  turns included. Each is held to 10 s, and a throw or a delay is logged, never a failed turn. Binding also honours `resources_discover`; it does not
+  turns included. Each is held to 10 s, and a throw or a delay is logged, never a failed turn. Cancelling ends the wait. A model
+  an extension switches to is reported as a substitution. Binding also honours `resources_discover`; it does not
   load MCP. Until 2026-12-30 neither event was sent.
 - **`PI_CODING_AGENT_DIR` matters for two lookups** the adapter can't pass a path to: pi's downloaded helper tools (`bin/`) and the MCP
   client's config. Set it to `<PI_HOME>/agent` whenever `PI_HOME` is overridden, as in the live checks.
