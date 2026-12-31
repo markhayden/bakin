@@ -19,7 +19,7 @@
   },
   "hostInitialJs": {
     "path": "packages/host/dist/main.js",
-    "bytes": 189308
+    "bytes": 194790
   },
   "sdkUiBundles": [
     {
@@ -31,8 +31,8 @@
     {
       "name": "sdk-content",
       "path": "packages/host/public/vendor/sdk-content.js",
-      "bytes": 350561,
-      "reachableBytes": 483033
+      "bytes": 350798,
+      "reachableBytes": 483270
     },
     {
       "name": "sdk-conversation",
@@ -88,7 +88,7 @@
     },
     {
       "path": "packages/host/public/vendor/sdk-content.js",
-      "bytes": 350561
+      "bytes": 350798
     },
     {
       "path": "packages/host/public/vendor/sdk-conversation.js",
@@ -286,19 +286,19 @@
       "repository": "bakin-bits-official",
       "pluginId": "messaging",
       "path": "bakin-bits-official/plugins/messaging/dist/client.js",
-      "bytes": 258803
+      "bytes": 257990
     },
     {
       "repository": "bakin-bits-official",
       "pluginId": "projects",
       "path": "bakin-bits-official/plugins/projects/dist/client.js",
-      "bytes": 179944
+      "bytes": 179590
     },
     {
       "repository": "bakin-bits-official",
       "pluginId": "terminal",
       "path": "bakin-bits-official/plugins/terminal/dist/client.js",
-      "bytes": 910303
+      "bytes": 910280
     },
     {
       "repository": "bakin",
