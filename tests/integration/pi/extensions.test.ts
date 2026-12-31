@@ -30,6 +30,7 @@ mock.module('../../../src/core/logger', () => ({
 import { createPiRuntimeAdapter } from '../../../packages/adapter-pi/src/index'
 import { resetPiHome } from '../../../packages/adapter-pi/src/home'
 import { resetModelRegistry } from '../../../packages/adapter-pi/src/models'
+import { endExtensions, startExtensions } from '../../../packages/adapter-pi/src/extension-lifecycle'
 import { startFakeProvider, type FakeProvider, type FakeTurnScript } from './fake-provider'
 
 const allowEntry = (p: string) => ({ path: realpathSync(p), sha256: createHash('sha256').update(readFileSync(p)).digest('hex') })
@@ -161,6 +162,95 @@ describe('pi extension policy', () => {
     const adapter = await adapterWithPolicy({ mode: 'none' })
     await adapter.messaging.send({ agentId: 'main', content: 'plain' })
     expect(requestToolNames(fake.requests[0])).not.toContain('ext_fixture_echo')
+  })
+
+  describe('session events', () => {
+    // A new file each time: the SDK caches an extension's module by path.
+    let path = ''
+    let fileCount = 0
+    const log = join(testDir, 'lifecycle.log')
+    const events = () => (existsSync(log) ? readFileSync(log, 'utf-8').trim().split('\n') : [])
+    const approve = async (source: string, warnings: string[] = []) => {
+      rmSync(log, { force: true })
+      if (path) rmSync(path)
+      path = join(testDir, 'pi', 'agent', 'extensions', `lifecycle-${++fileCount}.ts`)
+      writeFileSync(path, source)
+      const adapter = createPiRuntimeAdapter()
+      await adapter.initialize({
+        contentDir: join(testDir, 'bakin'),
+        logger: { debug: () => {}, info: () => {}, warn: (message) => { warnings.push(message) }, error: () => {} },
+        settings: { retry: { enabled: false }, piExtensions: { mode: 'allowlist', allow: [allowEntry(path)] } },
+      })
+      await adapter.provisionToolAccess()
+      await adapter.agents.update('main', { model: 'fakeai/fake-model' })
+      return adapter
+    }
+    const RECORD = `
+import { appendFileSync } from 'fs'
+export default function (pi) {
+  for (const event of ['session_start', 'agent_start', 'agent_end', 'session_shutdown']) {
+    pi.on(event, () => appendFileSync(${JSON.stringify(log)}, event + '\\n'))
+  }
+}
+`
+    afterAll(() => { if (path) rmSync(path) })
+
+    test('an approved extension hears the session start before the run and end after it, every turn', async () => {
+      const adapter = await approve(RECORD)
+      seedProvider([{ steps: [{ text: 'one' }] }, { steps: [{ text: 'two' }] }])
+      const turn = ['session_start', 'agent_start', 'agent_end', 'session_shutdown']
+      await adapter.messaging.send({ agentId: 'main', content: 'x' })
+      expect(events()).toEqual(turn)
+      for await (const _chunk of adapter.messaging.stream({ agentId: 'main', content: 'x' })) { /* drain */ }
+      expect(events()).toEqual([...turn, ...turn])
+    })
+
+    test('the session ends for extensions when the turn fails, too', async () => {
+      const adapter = await approve(RECORD)
+      seedProvider([{ status: 400, errorBody: { error: { message: 'bad' } } }])
+      await expect(adapter.messaging.send({ agentId: 'main', content: 'x' })).rejects.toThrow()
+      expect(events().at(-1)).toBe('session_shutdown')
+    })
+
+    test('a tool registered in session_start is offered to the model', async () => {
+      const adapter = await approve(`
+export default function (pi) {
+  pi.on('session_start', () => pi.registerTool({
+    name: 'ext_late_tool', label: 'late', description: 'late', parameters: { type: 'object', properties: {} },
+    async execute() { return { content: [], details: undefined } },
+  }))
+}
+`)
+      const fake = seedProvider([{ steps: [{ text: 'ok' }] }])
+      await adapter.messaging.send({ agentId: 'main', content: 'x' })
+      expect(requestToolNames(fake.requests[0])).toContain('ext_late_tool')
+    })
+
+    test('a handler that throws is logged and the turn still answers', async () => {
+      const warnings: string[] = []
+      const adapter = await approve(`
+export default function (pi) {
+  pi.on('session_start', () => { throw new Error('no start') })
+  pi.on('session_shutdown', () => { throw new Error('no end') })
+}
+`, warnings)
+      seedProvider([{ steps: [{ text: 'fine' }] }])
+      expect((await adapter.messaging.send({ agentId: 'main', content: 'x' })).content).toBe('fine')
+      expect(warnings.filter((w) => w.includes('an extension failed handling an event'))).toHaveLength(2)
+    })
+
+    test('a handler that never finishes holds a turn only up to the limit', async () => {
+      const warnings: string[] = []
+      const logger = { debug: () => {}, info: () => {}, warn: (message: string) => { warnings.push(message) }, error: () => {} }
+      const never = () => new Promise<never>(() => {})
+      const session = {
+        bindExtensions: never,
+        extensionRunner: { hasHandlers: () => true, emit: never },
+      } as unknown as Parameters<typeof startExtensions>[0]
+      await startExtensions(session, logger, 5)
+      await endExtensions(session, logger, 5)
+      expect(warnings).toHaveLength(2)
+    })
   })
 
   test('a file SWAPPED after approval does not load its new code (content-hash pin)', async () => {

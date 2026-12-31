@@ -39,6 +39,7 @@ import { redactSensitiveText } from '@bakin/core/redact'
 import { buildStreamDeathError, toRuntimeError } from './errors'
 import { getAgentWorkspaceDir, getPiAgentDir } from './home'
 import { chooseModel, getModelRegistry, qualifiedModelId, type ModelChoice } from './models'
+import { endExtensions, startExtensions } from './extension-lifecycle'
 import { readRegistry, scaffoldAgentDirs, type PiAgentRecord } from './registry'
 import { recoverSeededLinks, seedRunWorkspace } from './run-workspace'
 import { recordThreadSession, sessionManagerForThread, withThreadLock } from './sessions'
@@ -217,7 +218,7 @@ interface TurnHandle {
   session: AgentSession
   record: PiAgentRecord
   choice: ModelChoice
-  dispose: () => void
+  dispose: () => Promise<void>
 }
 
 function requireAgent(agentId: string): PiAgentRecord {
@@ -401,11 +402,14 @@ async function openTurnSession(args: MessageArgs, deps: PiMessagingDeps): Promis
     })
   }
 
+  await startExtensions(session, deps.getLogger?.())
+
   return {
     session,
     record,
     choice,
-    dispose: () => {
+    dispose: async () => {
+      await endExtensions(session, deps.getLogger?.())
       try {
         session.dispose()
       } catch (err) {
@@ -639,7 +643,7 @@ export function createMessagingSurface(deps: PiMessagingDeps): AgentRuntimeAdapt
       } finally {
         args.signal?.removeEventListener('abort', onAbort)
         unsubscribe()
-        handle.dispose()
+        await handle.dispose()
         if (args.runWorkspace) {
           // Severed-symlink recovery (D2): rename-style writes replace a
           // seeded link with a regular file — copy those back to the
