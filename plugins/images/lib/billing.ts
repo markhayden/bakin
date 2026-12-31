@@ -23,11 +23,11 @@ export function expectedImageBilling(providers: RuntimeImageProvider[], route: I
   const standIn = routeConfigured
     ? undefined
     : providers.find((provider) => provider.configured === true && provider.fallbackFor?.includes(route.provider))
-  return billedTo(providers, standIn?.id ?? route.provider, route.model)
+  return billedTo(providers, standIn?.id ?? route.provider, standIn?.defaultModel ?? route.model)
 }
 
-/** After the call: the provider the result names, when it is one the runtime declared; otherwise the route. */
+/** After the call: the provider and model the result names, when the runtime declared that provider; otherwise the route. */
 export function servedImageBilling(providers: RuntimeImageProvider[], route: ImageRouteRef, result: RuntimeImageGenerationResult): ImageBilling {
   const served = providers.find((provider) => provider.id === result.provider)
-  return billedTo(providers, served?.id ?? route.provider, route.model)
+  return billedTo(providers, served?.id ?? route.provider, (served && result.model) ?? route.model)
 }
