@@ -35,16 +35,22 @@ function notListening(err: unknown): boolean {
   return [code, cause].some((c) => typeof c === 'string' && NOT_LISTENING_CODES.has(c))
 }
 
+const RefusalSchema = z.object({
+  message: z.string().optional(),
+  error: z.object({ message: z.string().optional() }).optional(),
+})
+
+/** The server's own words for why it refused, shown as sent. */
 async function refusalMessage(res: Response): Promise<string> {
   const text = await res.text().catch(() => '')
+  let words: string | undefined
   try {
-    const body = JSON.parse(text) as { message?: unknown; error?: { message?: unknown } }
-    const message = typeof body.message === 'string' ? body.message : body.error?.message
-    if (typeof message === 'string' && message.trim()) return message.trim()
+    const body = RefusalSchema.safeParse(JSON.parse(text))
+    words = body.success ? [body.data.message, body.data.error?.message].map((said) => said?.trim()).find(Boolean) : undefined
   } catch {
-    // Not JSON: fall through to the plain status.
+    // Not JSON: the plain status says it.
   }
-  return `The app refused the request (HTTP ${res.status}).`
+  return words || `The app refused the request (HTTP ${res.status}).`
 }
 
 /**
