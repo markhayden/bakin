@@ -10,6 +10,7 @@ const bunServe = (Bun as unknown as {
     port: number
     hostname: string
     fetch: (req: Request) => Promise<Response>
+    error?: (err: Error) => Response
   }) => { port: number; stop: (force?: boolean) => void }
 }).serve
 // The happy-dom preload replaces global Response; Bun.serve needs the native one.
@@ -72,6 +73,8 @@ export function startFakeServer(opts: { tools?: FakeTool[]; token?: string; port
   const server = bunServe({
     port: opts.port ?? 0,
     hostname: '127.0.0.1',
+    // A test may end a response on purpose; that is not this server failing.
+    error: () => new NativeResponse(null, { status: 500 }),
     async fetch(req: Request) {
       const headers: Record<string, string> = {}
       req.headers.forEach((value, key) => { headers[key.toLowerCase()] = value })

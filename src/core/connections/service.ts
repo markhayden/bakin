@@ -8,12 +8,15 @@
  * connection's tools only while that connection is on for it, and every call
  * checks again.
  */
+import { spawn } from 'child_process'
 import { createHash } from 'crypto'
+import { statSync } from 'fs'
+import { isAbsolute } from 'path'
 
 import { resolveMcpToolPolicy } from '../mcp-tool-policy'
 import { createLogger } from '../logger'
 import * as registry from '../exec-tools/registry'
-import { callConnectionTool, toolInputShape, type ConnectionClientOptions } from './client'
+import { callConnectionTool, listConnectionTools, toolInputShape, type ConnectionCallResult, type ConnectionClientOptions } from './client'
 import { readConnectionsFile } from './file'
 import { inspectConnection } from './inspect'
 import { renderConnectionResult } from './results'
@@ -28,6 +31,10 @@ export interface ConnectionServiceDeps {
   fetch?: FetchLike
   /** The agent a new connection starts on for. */
   mainAgentId: () => Promise<string>
+  /** Opens an app in the background. Tests pass a stand-in; nothing else should. */
+  openApp?: (appPath: string) => void
+  /** How long to wait for an app just opened to start answering. */
+  openWaitMs?: number
 }
 
 /** What Settings and the API are told about one connection. Never the token. */
@@ -50,6 +57,8 @@ interface ServiceState {
   stored: ConnectionsState
   refreshing: Promise<void> | null
   again: boolean
+  /** When each connection's app was last opened, so it is opened at most once a minute. */
+  opened: Map<string, number>
 }
 
 const service: ServiceState = {
@@ -59,7 +68,12 @@ const service: ServiceState = {
   stored: { version: 1, connections: {} },
   refreshing: null,
   again: false,
+  opened: new Map(),
 }
+
+const OPEN_AT_MOST_EVERY_MS = 60_000
+const OPEN_WAIT_MS = 10_000
+const OPEN_POLL_MS = 250
 
 export function configureConnections(deps: ConnectionServiceDeps): void {
   service.deps = deps
@@ -94,6 +108,71 @@ export function isConnectionOnFor(connection: string, agentId: string): boolean 
   return resolveMcpToolPolicy(agentId).kind !== 'deny-all'
 }
 
+/** `open -g`: start the app without bringing it to the front. Never a shell, never anything but a path. */
+function openInBackground(appPath: string): void {
+  const child = spawn('open', ['-g', appPath], { stdio: 'ignore', detached: true })
+  child.on('error', (err) => log.warn('Could not open a connected app', { error: err.message }))
+  child.unref()
+}
+
+/** The app to open for a connection: only an absolute path to an existing `.app` folder counts. */
+function openableApp(entry: ConnectionEntry): string | null {
+  const app = entry.app
+  if (!app || !isAbsolute(app) || !app.replace(/\/+$/, '').endsWith('.app')) return null
+  try {
+    return statSync(app).isDirectory() ? app : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Nothing was listening, so nothing was sent. Open the connection's app, at
+ * most once a minute, and wait for it to start answering. True when it does.
+ */
+async function wakeApp(entry: ConnectionEntry): Promise<boolean> {
+  const app = openableApp(entry)
+  if (!app) return false
+  const now = Date.now()
+  const last = service.opened.get(entry.name)
+  if (last === undefined || now - last >= OPEN_AT_MOST_EVERY_MS) {
+    service.opened.set(entry.name, now)
+    ;(service.deps.openApp ?? openInBackground)(app)
+  } else if (now - last > (service.deps.openWaitMs ?? OPEN_WAIT_MS)) {
+    // Opened a while ago and still not answering: waiting again would only stall the agent.
+    return false
+  }
+  const deadline = now + (service.deps.openWaitMs ?? OPEN_WAIT_MS)
+  while (Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, OPEN_POLL_MS))
+    try {
+      await listConnectionTools(entry, clientOptions())
+      return true
+    } catch (err) {
+      // Anything but silence means the app is up: let the call itself say what is wrong.
+      if (!(err instanceof ConnectionError) || err.kind !== 'not_answering') return true
+    }
+  }
+  return false
+}
+
+/**
+ * Send one call. It is sent again only when nothing was listening the first
+ * time, which is known before anything is sent; a timeout or a dropped answer
+ * is reported, never replayed, because the call may have gone through.
+ */
+async function sendCall(entry: ConnectionEntry, remoteName: string, params: Record<string, unknown>): Promise<ConnectionCallResult> {
+  try {
+    return await callConnectionTool(entry, remoteName, params, clientOptions())
+  } catch (err) {
+    if (!(err instanceof ConnectionError) || err.kind !== 'not_answering') throw err
+    if (!(await wakeApp(entry))) {
+      throw new ConnectionError('not_answering', 'The app isn\'t answering. It may be closed: open it, then try again.')
+    }
+    return callConnectionTool(entry, remoteName, params, clientOptions())
+  }
+}
+
 async function callTool(connection: string, tool: ConnectionTool, params: Record<string, unknown>, agentId: string) {
   if (!isConnectionOnFor(connection, agentId)) {
     return { ok: false, error: `${connection} is not turned on for this agent. The operator turns it on in Settings, under Integrations & Keys.` }
@@ -101,7 +180,7 @@ async function callTool(connection: string, tool: ConnectionTool, params: Record
   const entry = service.entries.get(connection)
   if (!entry) return { ok: false, error: `${connection} is no longer connected to Bakin.` }
   try {
-    const result = await callConnectionTool(entry, tool.remoteName, params, clientOptions())
+    const result = await sendCall(entry, tool.remoteName, params)
     const text = renderConnectionResult(result.content)
     return result.isError ? { ok: false, error: text || 'The app reported an error.' } : { ok: true, text }
   } catch (err) {
@@ -224,4 +303,5 @@ export function resetConnectionsForTests(): void {
   service.stored = { version: 1, connections: {} }
   service.refreshing = null
   service.again = false
+  service.opened = new Map()
 }
