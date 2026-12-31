@@ -168,6 +168,23 @@ const eventBus = new BakinEventBus(broadcast)
   // The readiness snapshot every channel surface projects from: follows the
   // bridge, settings, and secret writes; pushes `channels.readiness` over SSE.
   await startChannelReadiness()
+  // Connected apps (outside tool servers an app connected by writing
+  // ~/.bakin/connections/mcp.json): read at boot, then followed without a
+  // restart. Server-boot only. A connection that is down is not an error.
+  try {
+    const { startConnections } = await import('./src/core/connections/runner')
+    const { getRuntimeMainAgentId } = await import('./packages/core/src/adapters/runtime/helpers')
+    await startConnections({
+      mainAgentId: () => getRuntimeMainAgentId(appServices.runtime),
+      skills: {
+        skills: () => appServices.runtime.skills,
+        agentIds: async () => (await appServices.runtime.agents.list()).map((agent) => agent.id),
+      },
+      onChange: () => broadcast({ type: 'plugin-event', event: 'connections.changed', timestamp: new Date().toISOString() }),
+    })
+  } catch (err) {
+    log.warn('Connected apps failed to start at boot', err)
+  }
   // The Bakin runtime skill previously only installed via the openclaw-gated
   // onboarding component, so fresh installs on other runtimes (Pi implements
   // skills too) never received it. Idempotent; render is deterministic per

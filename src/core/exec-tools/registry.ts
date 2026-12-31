@@ -92,6 +92,21 @@ export function removeExecToolsByPlugin(pluginId: string): number {
   return removed
 }
 
+/**
+ * Remove every exec tool registered under exactly this source. Used for the
+ * tools of a connected app (`connection:<name>`), which come and go with it.
+ */
+export function removeExecToolsBySource(source: string): number {
+  let removed = 0
+  for (const [name, tool] of [...execTools.entries()]) {
+    if (tool.source === source) {
+      execTools.delete(name)
+      removed++
+    }
+  }
+  return removed
+}
+
 // ---------------------------------------------------------------------------
 // Plugin tool context
 // ---------------------------------------------------------------------------
@@ -104,6 +119,8 @@ export function removeExecToolsByPlugin(pluginId: string): number {
 export function getToolContext(toolName: string, invocation?: PluginToolContext['invocation']): PluginToolContext | undefined {
   const tool = execTools.get(toolName)
   if (!tool?.source) return undefined
+  // A connected app's tool is not a plugin's: its source names no plugin, and it gets no plugin services.
+  if (tool.source.startsWith('connection:')) return undefined
   const pluginId = tool.source.startsWith('plugin:') ? tool.source.slice(7) : tool.source
 
   const hookReg = getHookRegistry()

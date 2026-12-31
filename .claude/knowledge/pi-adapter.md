@@ -81,7 +81,7 @@ proof the missing model works. **Listed but signed out is not missing**: it fail
 
 ## Core seams added for Pi (adapter-neutral, OpenClaw unaffected)
 
-- **`AdapterInitOpts.execTools: RuntimeExecToolProvider`** (`src/core/exec-tools/provider.ts`): core hands the live exec-tool registry across the boundary as JSON-Schema descriptors; `invoke()` carries the same usage-recording + `exec.*` audit the MCP path does. Pi registers them as first-class session tools; OpenClaw reaches the same registry over its native MCP client.
+- **`AdapterInitOpts.execTools: RuntimeExecToolProvider`** (`src/core/exec-tools/provider.ts`): core hands the live exec-tool registry across the boundary as JSON-Schema descriptors; `invoke()` carries the same usage-recording + `exec.*` audit the MCP path does. Pi registers them as first-class session tools; OpenClaw reaches the same registry over its native MCP client. `list(agentId)` leaves out a connected app's tools for an agent it is not switched on for (no agent named: none of them).
 - **`describeToolAccess(): RuntimeToolAccess`**: dispatch prompts + the AGENTS.md tool-access section render tool calls per the active runtime — bare `bakin_exec_*` calls for Pi (`in-process`), `bakin-<agent>.`-prefixed native MCP calls for OpenClaw (`mcp`). `resolveToolAccess()` in `dispatch-prompts.ts` keeps measurement == production; everything renders through `src/core/tool-access.ts` (`renderToolCall`).
 - **Onboarding gating**: `OnboardingComponent.supportedAdapters` — `openclaw-integration` is `['openclaw']`; everything else adapter-generic (Pi answers the credential checks via `credentialStatus()` — auth.json provider names, presence-only).
 

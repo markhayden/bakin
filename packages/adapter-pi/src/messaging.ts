@@ -378,7 +378,7 @@ async function openTurnSession(args: MessageArgs, deps: PiMessagingDeps): Promis
   const execProvider = deps.getExecTools()
   // record.allowlist is the SUBAGENT dispatch allowlist (agent ids) — never
   // a tool filter. Tool exposure is policy-driven only (args.tools*).
-  const descriptors = execProvider ? filterExecToolDescriptors(execProvider.list(), args) : []
+  const descriptors = execProvider ? filterExecToolDescriptors(execProvider.list(record.id), args) : []
   const customTools = [
     ...(execProvider ? bridgeExecTools(execProvider, record.id, descriptors) : []),
     // The agent's shell names its agent on every command (#898) — overrides

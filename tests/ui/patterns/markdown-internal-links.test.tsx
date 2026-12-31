@@ -46,4 +46,34 @@ describe('markdown links', () => {
     expect(push).not.toHaveBeenCalled()
     expect(getByRole('link', { name: 'the docs' }).getAttribute('target')).toBe('_blank')
   })
+  it('a link into an app on this machine keeps its address', () => {
+    const { getByRole } = render(<MarkdownContent content="Saved as [pricing](cubbyhole://c/abc123)." />)
+    const link = getByRole('link', { name: 'pricing' })
+    expect(link.getAttribute('href')).toBe('cubbyhole://c/abc123')
+    expect(link.getAttribute('rel')).toBe('noopener noreferrer')
+    fireEvent.click(link)
+    expect(push).not.toHaveBeenCalled()
+  })
+
+  it('a link that would run or read something is blanked, however it is written', () => {
+    const unsafe = [
+      'javascript:alert(1)',
+      'javascript://x%0Aalert(1)',
+      'JaVaScRiPt://x%0Aalert(1)',
+      'vbscript://x',
+      'data://text/html,hi',
+      'file:///etc/passwd',
+      'blob://x',
+      'someapp:alert(1)',
+    ]
+    const { container } = render(<MarkdownContent content={unsafe.map((url, i) => `[l${i}](<${url}>)`).join(' ')} />)
+    const hrefs = [...container.querySelectorAll('a')].map((a) => a.getAttribute('href'))
+    expect(hrefs).toHaveLength(unsafe.length)
+    expect(hrefs.every((href) => href === '')).toBe(true)
+  })
+
+  it('an image never loads from an app address', () => {
+    const { container } = render(<MarkdownContent content="![x](someapp://picture)" />)
+    expect(container.innerHTML).not.toContain('someapp://')
+  })
 })

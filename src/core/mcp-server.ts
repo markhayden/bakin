@@ -40,11 +40,11 @@ import { recordUsage } from '@/core/usage'
 import { getAllExecTools, getExecTool, getToolContext } from './exec-tools/registry'
 import { bumpTaskRunHeartbeat } from './task-liveness'
 import { runAsAgentInvocation } from './agent-invocation'
+import { connectionOfSource, connectionsOnFor } from './connections/service'
 import {
   describeMcpToolDenial,
   isToolAllowedByPolicy,
   resolveMcpToolPolicy,
-  type McpToolPolicy,
 } from './mcp-tool-policy'
 
 // Built-in exec tools — self-register on import (src/core/exec-tools/tools/).
@@ -131,7 +131,23 @@ setInterval(() => {
 
 export function registerTools(server: McpServer, getAgent: () => string, verified = false): void {
   const policy = resolveMcpToolPolicy(getAgent())
+  // A connected app's tools are decided by its switch for this agent, read
+  // once when the session starts: a session keeps its list until it ends.
+  // Switching off still stops its calls at once (the tool checks again), and
+  // switching on needs a new session.
+  const withheld = new Set<string>()
+  const denied = (tool: { name: string; source?: string }): boolean => {
+    const connection = connectionOfSource(tool.source)
+    return connection ? withheld.has(tool.name) : !isToolAllowedByPolicy(policy, tool.name)
+  }
+  const denialReason = (tool: { source?: string }): string =>
+    connectionOfSource(tool.source) ? 'this connected app is not turned on for this agent' : describeMcpToolDenial(policy)
+  // A caller whose agent is not verified is listed none of them: it could not call one, and has no business reading
+  // what an app offers.
+  const isOn = connectionsOnFor(verified ? getAgent() : undefined)
   for (const tool of getAllExecTools()) {
+    const connection = connectionOfSource(tool.source)
+    if (connection && !isOn(connection)) withheld.add(tool.name)
     const registered = server.tool(
       tool.name,
       tool.description,
@@ -148,10 +164,10 @@ export function registerTools(server: McpServer, getAgent: () => string, verifie
         bumpTaskRunHeartbeat(taskId, agent)
 
         const start = Date.now()
-        if (!isToolAllowedByPolicy(policy, tool.name)) {
+        if (denied(tool)) {
           const durationMs = Date.now() - start
           log.warn('Exec tool denied by MCP policy', { tool: tool.name, agent, taskId })
-          return buildDeniedToolResult(tool.name, agent, policy, tool.label, taskId, durationMs, activityClass)
+          return buildDeniedToolResult(tool.name, agent, denialReason(tool), tool.label, taskId, durationMs, activityClass)
         }
 
         try {
@@ -203,23 +219,22 @@ export function registerTools(server: McpServer, getAgent: () => string, verifie
         }
       },
     )
-    if (!isToolAllowedByPolicy(policy, tool.name)) {
+    if (denied(tool)) {
       registered?.disable?.()
     }
   }
-  installPolicyCallGuard(server, getAgent, policy)
+  installPolicyCallGuard(server, getAgent, denied, denialReason)
 }
 
 function buildDeniedToolResult(
   toolName: string,
   agent: string,
-  policy: McpToolPolicy,
+  reason: string,
   label: string | undefined,
   taskId: string | undefined,
   durationMs: number,
   activityClass: ActivityClass,
 ): { content: Array<{ type: 'text'; text: string }>; isError: true } {
-  const reason = describeMcpToolDenial(policy)
   recordUsage({
     kind: 'mcp',
     activityClass,
@@ -259,7 +274,8 @@ type RawMcpServerWithHandlers = {
 function installPolicyCallGuard(
   server: McpServer,
   getAgent: () => string,
-  policy: McpToolPolicy,
+  denied: (tool: { name: string; source?: string }) => boolean,
+  denialReason: (tool: { source?: string }) => string,
 ): void {
   // The MCP SDK hides disabled tools from tools/list, but its default
   // tools/call handler returns "disabled" before reaching our tool callback.
@@ -271,22 +287,21 @@ function installPolicyCallGuard(
   rawServer.setRequestHandler(CallToolRequestSchema, async (request: unknown, extra: unknown) => {
     const params = (request as { params?: { name?: string; arguments?: Record<string, unknown> } }).params
     const toolName = params?.name
-    if (toolName && !isToolAllowedByPolicy(policy, toolName)) {
-      const tool = getExecTool(toolName)
-      if (tool) {
-        const agent = getAgent()
-        const taskId = params?.arguments?.taskId as string | undefined
-        log.warn('Exec tool denied by MCP policy', { tool: toolName, agent, taskId })
-        return buildDeniedToolResult(
-          toolName,
-          agent,
-          policy,
-          tool.label,
-          taskId,
-          0,
-          tool.activityClass ?? 'user',
-        )
-      }
+    const tool = toolName ? getExecTool(toolName) : undefined
+    if (toolName && tool && denied(tool)) {
+      // Reached only for a tool hidden from this session's list.
+      const agent = getAgent()
+      const taskId = params?.arguments?.taskId as string | undefined
+      log.warn('Exec tool denied by MCP policy', { tool: toolName, agent, taskId })
+      return buildDeniedToolResult(
+        toolName,
+        agent,
+        denialReason(tool),
+        tool.label,
+        taskId,
+        0,
+        tool.activityClass ?? 'user',
+      )
     }
     return original(request, extra)
   })
