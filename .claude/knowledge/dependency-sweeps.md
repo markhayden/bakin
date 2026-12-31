@@ -75,6 +75,7 @@ cannot move cleanly is deferred with an issue (§3).
    - A fixture naming a model the new catalog dropped (`tests/adapter-pi/context-stats.test.ts`). Use a listed one.
    - The unregistered-OAuth teeth in `compiled-oauth-static.test.ts` match pi's error text. If the wording moved, update it; if that case
      *succeeds*, the `bun-static-modules.ts` workaround may be obsolete.
+   - `packages/adapter-pi/src/errors.ts` classifies some failures by provider text. If pi reworded one, `errors-*.test.ts` or a pi integration test fails.
    - A test turn on an unlisted model runs on another model. List it in the test's `models.json`.
    - `upgrade-guards.test.ts` holds a chat saved by pi 1.0.2. Keep it, and add one from the version being left if the session format moved.
 4. **Build:** `bun run build`, then `git checkout packages/core/src/generated-version.ts`.
@@ -86,8 +87,7 @@ cannot move cleanly is deferred with an issue (§3).
    - Sign in to `openai-codex`, not `openai`: images need it.
    - Always set `PORT` and use the instance's own address. `instance run`, `shell`, and `status` always talk to 3737, the everyday Bakin.
      `--mode native` uses the real `~/.bakin`.
-   - In December 2026 `instance dev` onboarded the home, then hung after "Settings loaded", on old and new pi alike. If it does, stop it and run the
-     server directly, with the rig's search engine on 3838 (argv: `scripts/instance/antfly-child.ts`):
+   - Without the dev launcher, run the server directly, with the rig's search engine on 3838 (argv: `scripts/instance/antfly-child.ts`):
      ```bash
      PORT=4747 PI_HOME=$PWD/dev/pi-home PI_CODING_AGENT_DIR=$PWD/dev/pi-home/agent \
        BAKIN_HOME=$PWD/dev/bakin-instances/isolated/home BAKIN_RUNTIME_ADAPTER=pi BAKIN_SEARCH_SERVICE_MODE=child \

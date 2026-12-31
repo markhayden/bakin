@@ -40,8 +40,10 @@ Impact on plugins and MCP, and what was only read in the changelog: `.claude/spe
   exec-tool zod parse still runs afterwards and stays the authority.
 - **pi's MCP client loads nothing here.** `mcp.json` in `<workspace>/.pi/` or `<pi-home>/agent/` starts no process in a Bakin turn;
   `tests/integration/pi/upgrade-guards.test.ts` pins it against a control that does start one.
-- **`session_start` and `session_shutdown` never reach extensions.** The adapter doesn't call `session.bindExtensions()`; tools and the agent, turn and
-  tool events work without it. Same on 1.0.2.
+- **An SDK host sends `session_start` and `session_shutdown` itself.** `extension-lifecycle.ts` does, around every turn (a session is per turn):
+  `session.bindExtensions({ mode: 'print' })` after the session opens, `extensionRunner.emit(...)` before it is disposed, failed and cancelled
+  turns included. Each is held to 10 s, and a throw or a delay is logged, never a failed turn. Binding also honours `resources_discover`; it does not
+  load MCP. Until 2026-12-30 neither event was sent.
 - **`PI_CODING_AGENT_DIR` matters for two lookups** the adapter can't pass a path to: pi's downloaded helper tools (`bin/`) and the MCP
   client's config. Set it to `<PI_HOME>/agent` whenever `PI_HOME` is overridden, as in the live checks.
 
@@ -49,7 +51,9 @@ Impact on plugins and MCP, and what was only read in the changelog: `.claude/spe
 
 `chooseModel()` in `models.ts` is the one rule; the session, image check, usage, errors, and `capabilities()` all follow it. Order: per-turn model →
 the agent's → the routing default. If that model is **not in the catalog**, the routing default stands in when it is listed and signed
-in, else pi picks. A substituted turn reports `modelOverrideDenied: { requested }` (send metadata, stream `done` data), so core never counts it as
+in, else pi picks. The catalog
+is re-read from disk on every turn (no network). A ref whose prefix names a known provider matches only that provider: gateways list ids like
+`openai/gpt-5`, on another account. A substituted turn reports `modelOverrideDenied: { requested }` (send metadata, stream `done` data), so core never counts it as
 proof the missing model works. **Listed but signed out is not missing**: it fails with the sign-in error. Tasks don't get this far;
 `preDispatchGate` holds them.
 
