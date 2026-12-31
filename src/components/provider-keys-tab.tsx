@@ -5,6 +5,7 @@
  * from — the active runtime, a Bakin env override, the Bakin secret store, or
  * nothing — with write-only store management (runtime-/env-sourced rows are
  * read-only status; readiness comes from the images plugin's /providers).
+ * Connected apps: its own section (connected-apps-section.tsx).
  * Known integrations: every DECLARED secret slot (the registry in
  * @bakin/core/secrets — discord.botToken, brave.apiKey, …) with its presence
  * and source, set/clear through the shared SecretSlotField, and a link to the
@@ -17,6 +18,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { DataTable, ListRow, ListRows, StatusBadge, type DataTableColumn, type StatusBadgeVariant, type StatusTone } from '@makinbakin/sdk/patterns'
 import { DisclosurePanel, Grid, Inline, Stack } from '@makinbakin/sdk/layout'
 import { Alert, AlertDescription, Button, Field, FieldLabel, Form, FormActions, Input, Skeleton, SystemState, Text } from '@makinbakin/sdk/ui'
+import { ConnectedAppsSection } from './connected-apps-section'
 import { SecretSlotField, type SecretSlotRow } from './secret-slot-field'
 
 export const PROVIDER_KEYS_TAB_ID = 'integrations'
@@ -228,6 +230,8 @@ export function ProviderKeysTab() {
         )
       })}
       </ListRows>
+
+      <ConnectedAppsSection />
 
       <Stack gap="dense" className="pt-bakin-4">
         <Text as="h3" weight="medium">Known integrations</Text>

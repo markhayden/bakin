@@ -89,7 +89,12 @@ function tellIfChanged(): void {
   }
 }
 
-/** Refresh now and tell open pages if anything changed. Used after the operator changes a switch. */
+/** Tell open pages if what they show has changed. Used after the operator changes a switch. */
+export function announceConnections(): void {
+  tellIfChanged()
+}
+
+/** Look again now and tell open pages if anything changed. */
 export function refreshConnectionsNow(): Promise<void> {
   return refreshAndTell()
 }

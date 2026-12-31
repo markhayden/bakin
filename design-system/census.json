@@ -18,13 +18,13 @@
     ]
   },
   "summary": {
-    "total": 105,
+    "total": 106,
     "byKind": {
       "host-route": 28,
       "plugin-route": 11,
       "plugin-slot": 34,
       "plugin-template": 2,
-      "shared-component": 30,
+      "shared-component": 31,
       "sdk-ui-export": 0
     },
     "nonVisualAliases": 2
@@ -2760,6 +2760,30 @@
         {
           "type": "source-export",
           "path": "src/components/channels/id-list-editor.tsx",
+          "detail": "exported values discovered from TSX source"
+        }
+      ]
+    },
+    {
+      "id": "shared-component:src/components/connected-apps-section",
+      "kind": "shared-component",
+      "owner": {
+        "repository": "bakin",
+        "area": "sdk"
+      },
+      "identity": {
+        "component": "src/components/connected-apps-section"
+      },
+      "sourcePath": "src/components/connected-apps-section.tsx",
+      "symbols": [
+        "ConnectedAppsSection"
+      ],
+      "exportStatus": "private",
+      "classification": "shared-ui",
+      "evidence": [
+        {
+          "type": "source-export",
+          "path": "src/components/connected-apps-section.tsx",
           "detail": "exported values discovered from TSX source"
         }
       ]

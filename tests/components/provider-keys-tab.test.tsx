@@ -111,7 +111,7 @@ describe('ProviderKeysTab', () => {
       fireEvent.change(within(list).getByLabelText('Discord bot token value'), { target: { value: 'tok-9' } })
       fireEvent.submit(within(list).getByRole('form', { name: 'Set Discord bot token' }))
       await waitFor(() => {
-        const post = fetchSpy.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === 'POST')
+        const post = fetchSpy.mock.calls.find(([input, init]) => String(input).includes('/api/secrets') && (init as RequestInit | undefined)?.method === 'POST')
         expect(post).toBeTruthy()
         expect(String((post![1] as RequestInit).body)).toContain('"provider":"discord"')
         expect(String((post![1] as RequestInit).body)).toContain('"name":"botToken"')
@@ -144,7 +144,7 @@ describe('ProviderKeysTab', () => {
       const pending = new Promise<Response>(resolve => { rejectWrite = resolve })
       const request = mockFetch(['openai'], { discord: ['botToken'] })
       const original = request.getMockImplementation()!
-      request.mockImplementation(((input, init) => init?.method === 'POST' ? pending : original(input, init)) as typeof fetch)
+      request.mockImplementation(((input, init) => init?.method === 'POST' && String(input).includes('/api/secrets') ? pending : original(input, init)) as typeof fetch)
       render(<ProviderKeysTab />)
       const add = await screen.findByRole('button', { name: 'Add secret' })
       fireEvent.change(screen.getByLabelText('Integration'), { target: { value: 'brave' } })
@@ -155,7 +155,7 @@ describe('ProviderKeysTab', () => {
       expect(screen.getByLabelText('Integration').hasAttribute('disabled')).toBe(true)
       expect(screen.getAllByRole('button', { name: 'Remove discord botToken' }).every(button => button.hasAttribute('disabled'))).toBe(true)
       fireEvent.submit(screen.getByRole('form', { name: 'Add integration secret' }))
-      expect(request.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+      expect(request.mock.calls.filter(([input, init]) => String(input).includes('/api/secrets') && init?.method === 'POST')).toHaveLength(1)
       await act(async () => { rejectWrite({ ok: false, status: 403, json: async () => ({ error: 'not permitted' }) } as Response) })
       expect((screen.getByLabelText('Value') as HTMLInputElement).value).toBe('fixture-only-key')
       expect((screen.getByLabelText('Integration') as HTMLInputElement).value).toBe('brave')
@@ -227,7 +227,7 @@ describe('ProviderKeysTab', () => {
       fireEvent.click(screen.getByText('Add secret'))
 
       await waitFor(() => {
-        const post = fetchSpy.mock.calls.find(([, init]) => (init as RequestInit | undefined)?.method === 'POST')
+        const post = fetchSpy.mock.calls.find(([input, init]) => String(input).includes('/api/secrets') && (init as RequestInit | undefined)?.method === 'POST')
         expect(post).toBeTruthy()
         expect(String((post![1] as RequestInit).body)).toContain('"name":"apiKey"')
         expect(String((post![1] as RequestInit).body)).toContain('"provider":"brave"')

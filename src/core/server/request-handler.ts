@@ -35,6 +35,7 @@ import * as agentsAvatarRoute from '../../../packages/host/src/api/agents/avatar
 import * as agentsSettingsRoute from '../../../packages/host/src/api/agents/settings'
 import * as secretsRoute from '../../../packages/host/src/api/secrets'
 import * as channelsRoute from '../../../packages/host/src/api/channels'
+import * as connectionsRoute from '../../../packages/host/src/api/connections'
 import * as approvalsRoute from '../../../packages/host/src/api/approvals'
 import * as operationsRoute from '../../../packages/host/src/api/operations'
 import * as searchMaintenanceRoute from '../../../packages/host/src/api/search/maintenance'
@@ -345,6 +346,12 @@ export function createRequestHandler(deps: RequestHandlerDeps): (req: IncomingMe
     // Channel readiness (#908): ONE snapshot + reconnect / verify / routing
     if (url.pathname === '/api/channels' || url.pathname.startsWith('/api/channels/')) {
       dispatchWebHandler(req, res, channelsRoute.handler)
+      return
+    }
+
+    // Connected apps: what Settings shows, and the operator's per-agent switch
+    if (url.pathname === '/api/connections' || url.pathname.startsWith('/api/connections/')) {
+      dispatchWebHandler(req, res, connectionsRoute.handler)
       return
     }
 
